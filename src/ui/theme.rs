@@ -1,1 +1,157 @@
-//! Colors, fonts, spacing (dark and light).
+//! Colors, fonts, spacing (dark and light). Values come from designs/bytelens_design_system.md.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
+    Theme,
+    epaint::text::{FontTweak, VariationCoords},
+};
+
+use crate::core::settings::ThemeChoice;
+
+pub struct Palette {
+    pub primary: Color32,
+    pub background: Color32,
+    pub container_lowest: Color32,
+    pub container_low: Color32,
+    pub container: Color32,
+    pub container_high: Color32,
+    pub on_surface: Color32,
+    pub on_surface_variant: Color32,
+    pub outline_variant: Color32,
+    pub tertiary: Color32,
+    pub error: Color32,
+}
+
+const fn hex(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+pub const DARK: Palette = Palette {
+    primary: hex(0x4CD7F6),
+    background: hex(0x0B1326),
+    container_lowest: hex(0x060E20),
+    container_low: hex(0x131B2E),
+    container: hex(0x171F33),
+    container_high: hex(0x222A3D),
+    on_surface: hex(0xDAE2FD),
+    on_surface_variant: hex(0xBCC9CD),
+    outline_variant: hex(0x3D494C),
+    tertiary: hex(0xFFB873),
+    error: hex(0xFFB4AB),
+};
+
+pub const LIGHT: Palette = Palette {
+    primary: hex(0x00687A),
+    background: hex(0xFAF8FF),
+    container_lowest: hex(0xFFFFFF),
+    container_low: hex(0xF2F3FF),
+    container: hex(0xEAEDFF),
+    container_high: hex(0xE2E7FF),
+    on_surface: hex(0x131B2E),
+    on_surface_variant: hex(0x3D494C),
+    outline_variant: hex(0xBCC9CD),
+    tertiary: hex(0x8C5000),
+    error: hex(0xBA1A1A),
+};
+
+pub fn palette(dark: bool) -> &'static Palette {
+    if dark { &DARK } else { &LIGHT }
+}
+
+pub fn choose(ctx: &egui::Context, choice: ThemeChoice) {
+    ctx.set_theme(match choice {
+        ThemeChoice::Dark => egui::ThemePreference::Dark,
+        ThemeChoice::Light => egui::ThemePreference::Light,
+        ThemeChoice::System => egui::ThemePreference::System,
+    });
+}
+
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    for (name, family, bytes) in [
+        (
+            "Inter",
+            FontFamily::Proportional,
+            &include_bytes!("../../assets/fonts/Inter.ttf")[..],
+        ),
+        (
+            "Source Code Pro",
+            FontFamily::Monospace,
+            &include_bytes!("../../assets/fonts/SourceCodePro.ttf")[..],
+        ),
+    ] {
+        // Both files are variable fonts; Source Code Pro would otherwise render extra light.
+        let tweak = FontTweak {
+            coords: VariationCoords::new([("wght", 400.0)]),
+            ..Default::default()
+        };
+        let data = FontData::from_static(bytes).tweak(tweak);
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
+        // First in the family; egui's own fonts stay as fallbacks for missing glyphs.
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, name.to_owned());
+    }
+    fonts
+}
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+    for theme in [Theme::Dark, Theme::Light] {
+        let p = palette(theme == Theme::Dark);
+        ctx.style_mut_of(theme, |style| {
+            let v = &mut style.visuals;
+            v.panel_fill = p.background;
+            v.window_fill = p.container;
+            v.extreme_bg_color = p.container_lowest;
+            v.faint_bg_color = p.container_low;
+            v.hyperlink_color = p.primary;
+            v.warn_fg_color = p.tertiary;
+            v.error_fg_color = p.error;
+            v.selection.bg_fill = p.container_high;
+            v.selection.stroke = Stroke::new(1.0, p.primary);
+            v.window_stroke = Stroke::new(1.0, p.outline_variant);
+
+            let w = &mut v.widgets;
+            w.noninteractive.bg_stroke = Stroke::new(1.0, p.outline_variant);
+            w.noninteractive.fg_stroke.color = p.on_surface;
+            w.inactive.fg_stroke.color = p.on_surface_variant;
+            w.inactive.bg_stroke = Stroke::new(1.0, p.outline_variant);
+            w.inactive.weak_bg_fill = p.container;
+            w.inactive.bg_fill = p.container;
+            w.hovered.weak_bg_fill = p.container_high;
+            w.hovered.bg_fill = p.container_high;
+            w.active.weak_bg_fill = p.container_high;
+            w.active.bg_fill = p.container_high;
+            for state in [
+                &mut w.noninteractive,
+                &mut w.inactive,
+                &mut w.hovered,
+                &mut w.active,
+                &mut w.open,
+            ] {
+                state.corner_radius = CornerRadius::same(8);
+            }
+
+            for (text_style, size, family) in [
+                (TextStyle::Heading, 22.0, FontFamily::Proportional),
+                (TextStyle::Body, 14.0, FontFamily::Proportional),
+                (TextStyle::Button, 13.0, FontFamily::Proportional),
+                (TextStyle::Small, 12.0, FontFamily::Proportional),
+                (TextStyle::Monospace, 13.0, FontFamily::Monospace),
+            ] {
+                style
+                    .text_styles
+                    .insert(text_style, FontId::new(size, family));
+            }
+
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            style.animation_time = 0.12;
+        });
+    }
+}

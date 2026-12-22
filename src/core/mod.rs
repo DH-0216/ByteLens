@@ -1,7 +1,7 @@
 //! Shared logic, no UI.
 
-mod admin;
+pub mod admin;
 mod error;
-mod format;
-mod settings;
-mod worker;
+pub mod format;
+pub mod settings;
+pub mod worker;

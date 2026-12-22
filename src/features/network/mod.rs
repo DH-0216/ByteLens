@@ -6,3 +6,36 @@ mod history;
 mod model;
 mod state;
 mod view;
+
+use eframe::egui;
+
+use crate::feature::Feature;
+use crate::ui::widgets::icon::Icon;
+use crate::ui::widgets::search::search;
+
+#[derive(Default)]
+pub struct Network {
+    state: state::NetworkState,
+}
+
+impl Feature for Network {
+    fn name(&self) -> &'static str {
+        "Network"
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::Network
+    }
+
+    fn title(&self) -> &'static str {
+        "Network usage"
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        search(ui, &mut self.state.filter, "Filter apps or addresses...");
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        view::page(&mut self.state, ui);
+    }
+}
