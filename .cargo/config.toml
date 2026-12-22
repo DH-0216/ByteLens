@@ -1,0 +1,3 @@
+# Build the Visual C++ runtime into the exe, so it runs on PCs that do not have it installed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
