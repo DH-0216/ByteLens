@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 use super::model::Connection;
 
 /// Every process name by id. Unlike opening each process, this needs no admin rights.
-fn process_names() -> HashMap<u32, String> {
+pub fn process_names() -> HashMap<u32, String> {
     let mut names = HashMap::new();
     // SAFETY: the snapshot handle is checked, used with a correctly sized entry, then closed.
     unsafe {

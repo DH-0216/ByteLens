@@ -58,7 +58,9 @@ impl DiskState {
             (saved.min_size, saved.unit)
         };
         // "Restart as admin" passes the folder along.
-        let target = std::env::args().nth(1);
+        let target = std::env::args()
+            .nth(1)
+            .filter(|a| a != crate::core::admin::NETWORK_ARGUMENT);
         Self {
             target: target
                 .or_else(|| drives.first().map(|d| d.root.clone()))
