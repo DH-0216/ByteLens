@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 
-# Already pulled in by eframe; used for the Windows networking structs.
+# Already pulled in by eframe; used for Windows networking and the Downloads folder.
 [dependencies.windows-sys]
 version = "0.61"
 features = [
@@ -14,5 +14,7 @@ features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
 ]

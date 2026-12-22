@@ -2,11 +2,12 @@
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 
-use crate::core::settings::{Shared, ThemeChoice, Unit};
+use crate::core::settings::{Shared, ThemeChoice};
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::Icon;
 use crate::ui::widgets::stat_card::card;
+use crate::ui::widgets::unit_picker::unit_picker;
 
 pub struct Settings {
     shared: Shared,
@@ -79,16 +80,7 @@ impl Feature for Settings {
             card(ui).show(ui, |ui| {
                 let about = "The Disk page lists files of this size and above.";
                 row(ui, "Default minimum file size", about, |ui| {
-                    egui::ComboBox::from_id_salt("default unit")
-                        .width(48.0)
-                        .selected_text(settings.unit.label())
-                        .show_ui(ui, |ui| {
-                            for unit in [Unit::Mb, Unit::Gb] {
-                                let choice =
-                                    ui.selectable_value(&mut settings.unit, unit, unit.label());
-                                save |= choice.changed();
-                            }
-                        });
+                    save |= unit_picker(ui, "default unit", &mut settings.unit);
                     let value = egui::DragValue::new(&mut settings.min_size).range(0..=1_000_000);
                     let response = ui.add(value);
                     // Once per drag, not on every step of it.

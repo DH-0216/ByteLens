@@ -60,8 +60,12 @@ impl DiskState {
             let saved = settings.borrow();
             (saved.min_size, saved.unit)
         };
+        // "Restart as admin" passes the folder along.
+        let target = std::env::args().nth(1);
         Self {
-            target: drives.first().map(|d| d.root.clone()).unwrap_or_default(),
+            target: target
+                .or_else(|| drives.first().map(|d| d.root.clone()))
+                .unwrap_or_default(),
             min_size: default_min.0,
             unit: default_min.1,
             drives,
@@ -89,7 +93,7 @@ impl DiskState {
     }
 
     pub fn start(&mut self, ctx: &egui::Context) {
-        let mut target = self.target.trim().trim_matches('"').to_owned();
+        let mut target = self.target.trim().trim_matches('"').replace('/', "\\");
         if target.is_empty() {
             return;
         }
@@ -99,6 +103,7 @@ impl DiskState {
         }
         let root = PathBuf::from(target);
         let min = self.min_size.saturating_mul(self.unit.bytes());
+        self.drives = scanner::drives();
         self.scanned = root.clone();
         self.scanned_min = min;
         self.notice = None;
@@ -183,8 +188,7 @@ impl DiskState {
         let seconds = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let folder = std::env::var_os("USERPROFILE").map(|home| Path::new(&home).join("Downloads"));
-        let Some(folder) = folder else {
+        let Some(folder) = scanner::downloads() else {
             self.notice = Some("Export failed: no Downloads folder found".to_owned());
             return;
         };
@@ -197,5 +201,44 @@ impl DiskState {
             ),
             Err(e) => format!("Export failed: {e}"),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::core::settings::Settings;
+
+    #[test]
+    fn rows_are_filtered_and_sorted() {
+        let file = |path: &str, size, modified| FileInfo {
+            path: path.into(),
+            size,
+            modified,
+        };
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        state.status = Status::Done(Report {
+            files: vec![
+                file(r"C:\x\b.iso", 30, 1),
+                file(r"C:\x\A.iso", 20, 3),
+                file(r"C:\y\c.zip", 10, 2),
+            ],
+            large: 60,
+            progress: Progress::default(),
+            elapsed: Duration::ZERO,
+            cancelled: false,
+        });
+        let mut rows = |sort, descending, filter: &str| {
+            (state.sort, state.descending, state.filter) = (sort, descending, filter.to_owned());
+            state.refresh_rows();
+            state.rows.clone()
+        };
+        assert_eq!(rows(Sort::Size, true, ""), [0, 1, 2]);
+        assert_eq!(rows(Sort::Name, false, ""), [1, 0, 2]);
+        assert_eq!(rows(Sort::Modified, true, "X\\"), [1, 0]);
     }
 }

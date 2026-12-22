@@ -13,17 +13,22 @@ use super::model::FileInfo;
 pub struct Progress {
     pub files: u64,
     pub bytes: u64,
-    /// Folders Windows would not let us list.
+    /// Folders and files Windows would not let us read.
     pub skipped: u64,
     pub current: PathBuf,
 }
 
 pub struct Report {
     pub files: Vec<FileInfo>,
+    /// Sum of `files`, so the UI does not add them up every frame.
+    pub large: u64,
     pub progress: Progress,
     pub elapsed: Duration,
     pub cancelled: bool,
 }
+
+/// Online-only cloud files (offline, or downloaded on open) take almost no disk space.
+const NOT_ON_DISK: u32 = 0x1000 | 0x40_0000;
 
 /// Fails only if `root` itself cannot be listed.
 // shortcut: one thread; split top-level folders across threads if whole-drive scans feel slow.
@@ -41,18 +46,28 @@ pub fn scan(
     let mut last_report = started;
     let mut progress = Progress::default();
     let mut files = Vec::new();
-    let mut pending = vec![(root.to_path_buf(), std::fs::read_dir(root)?)];
+    std::fs::read_dir(root)?;
+    // Paths only: an open listing per waiting folder would pile up handles.
+    let mut pending = vec![root.to_path_buf()];
     let mut cancelled = false;
 
-    'folders: while let Some((folder, entries)) = pending.pop() {
+    'folders: while let Some(folder) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            progress.skipped += 1;
+            continue;
+        };
         progress.current = folder;
         for entry in entries {
             if cancel.load(Ordering::Relaxed) {
                 cancelled = true;
                 break 'folders;
             }
-            let Ok(entry) = entry else { continue };
+            let Ok(entry) = entry else {
+                progress.skipped += 1;
+                continue;
+            };
             let Ok(kind) = entry.file_type() else {
+                progress.skipped += 1;
                 continue;
             };
             // Links and junctions would count files twice or loop forever.
@@ -64,20 +79,24 @@ pub fn scan(
                 if ignored.contains(&key(&path.to_string_lossy())) {
                     continue;
                 }
-                match std::fs::read_dir(&path) {
-                    Ok(children) => pending.push((path, children)),
-                    Err(_) => progress.skipped += 1,
-                }
+                pending.push(path);
             } else if let Ok(data) = entry.metadata() {
+                let size = if data.file_attributes() & NOT_ON_DISK == 0 {
+                    data.len()
+                } else {
+                    0
+                };
                 progress.files += 1;
-                progress.bytes += data.len();
-                if data.len() >= min_size {
+                progress.bytes += size;
+                if size >= min_size {
                     files.push(FileInfo {
                         path: entry.path(),
-                        size: data.len(),
+                        size,
                         modified: data.last_write_time(),
                     });
                 }
+            } else {
+                progress.skipped += 1;
             }
             if last_report.elapsed() >= Duration::from_millis(100) {
                 last_report = Instant::now();
@@ -88,6 +107,7 @@ pub fn scan(
 
     files.sort_by_key(|f| std::cmp::Reverse(f.size));
     Ok(Report {
+        large: files.iter().map(|f| f.size).sum(),
         files,
         progress,
         elapsed: started.elapsed(),
@@ -127,10 +147,31 @@ pub fn drives() -> Vec<Drive> {
             };
             (ok != 0).then(|| Drive {
                 root,
-                used: total - free,
+                // A quota can make `total` smaller than `free`.
+                used: total.saturating_sub(free),
             })
         })
         .collect()
+}
+
+/// The user's Downloads folder, wherever they moved it.
+pub fn downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+
+    let mut wide: *mut u16 = std::ptr::null_mut();
+    // SAFETY: on success `wide` is a NUL-terminated string; it is freed in every case, as required.
+    unsafe {
+        let status = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut wide);
+        let folder = (status == 0).then(|| {
+            let length = (0..).take_while(|&i| *wide.add(i) != 0).count();
+            let text = std::slice::from_raw_parts(wide, length);
+            PathBuf::from(std::ffi::OsString::from_wide(text))
+        });
+        CoTaskMemFree(wide.cast());
+        folder
+    }
 }
 
 /// Writes a new CSV file; refuses to replace an existing one.
@@ -153,6 +194,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finds_the_downloads_folder() {
+        assert!(downloads().is_some_and(|folder| folder.is_dir()));
+    }
+
+    #[test]
+    fn online_only_files_take_no_space() {
+        use std::io::Write;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = std::env::temp_dir().join(format!("bytelens-cloud-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut file = std::fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .attributes(0x1000)
+            .open(root.join("cloud.bin"))
+            .unwrap();
+        file.write_all(&[0; 500]).unwrap();
+        drop(file);
+
+        let report = scan(&root, 100, &[], &AtomicBool::new(false), &|_| {}).unwrap();
+        assert_eq!((report.progress.files, report.progress.bytes), (1, 0));
+        assert!(report.files.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn finds_large_files_biggest_first_and_exports_them() {
         let root = std::env::temp_dir().join(format!("bytelens-test-{}", std::process::id()));
         std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -163,6 +232,7 @@ mod tests {
         let report = scan(&root, 100, &[], &AtomicBool::new(false), &|_| {}).unwrap();
         let sizes: Vec<u64> = report.files.iter().map(|f| f.size).collect();
         assert_eq!(sizes, [300, 200]);
+        assert_eq!(report.large, 500);
         assert_eq!((report.progress.files, report.progress.bytes), (3, 510));
 
         let skip = [root.join("SUB").to_string_lossy().into_owned() + "\\"];

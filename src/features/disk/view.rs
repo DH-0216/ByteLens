@@ -4,17 +4,17 @@ use eframe::egui::{
     self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui, ViewportCommand,
 };
 
-use super::scanner::{Progress, Report};
+use super::scanner::{self, Progress, Report};
 use super::state::{DiskState, Sort, Status};
 use crate::core::admin;
 use crate::core::format::{format_bytes, format_count, format_file_time};
-use crate::core::settings::Unit;
 use crate::ui::theme;
 use crate::ui::widgets::banner::banner;
 use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::stat_card::{card, stat_card};
+use crate::ui::widgets::unit_picker::unit_picker;
 
 /// Files this large are highlighted in the warning color.
 const HUGE: u64 = 10 << 30;
@@ -33,14 +33,16 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
 
     if let Status::Done(report) = &state.status
         && report.progress.skipped > 0
-        && !is_admin
     {
-        let text = format!(
-            "{} folders could not be read. Run as administrator to scan them.",
+        let mut text = format!(
+            "{} folders or files could not be read, so totals are incomplete.",
             format_count(report.progress.skipped)
         );
-        if banner(ui, &text, "Restart as admin") {
-            restart(ui);
+        if !is_admin {
+            text.push_str(" Run as administrator to scan more.");
+        }
+        if banner(ui, &text, (!is_admin).then_some("Restart as admin")) {
+            restart(ui, &state.scanned);
         }
         ui.add_space(8.0);
     }
@@ -66,7 +68,7 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
             );
             ui.vertical_centered(|ui| {
                 if ui.button("Restart as admin").clicked() {
-                    restart(ui);
+                    restart(ui, &state.scanned);
                 }
             });
         }
@@ -75,8 +77,8 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
     }
 }
 
-fn restart(ui: &Ui) {
-    if admin::restart_as_admin() {
+fn restart(ui: &Ui, folder: &std::path::Path) {
+    if admin::restart_as_admin(folder) {
         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
 }
@@ -112,7 +114,7 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                     .font(egui::TextStyle::Monospace);
                 let response = ui.add(edit).labelled_by(label.id);
                 start |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.menu_button("Drives", |ui| {
+                let menu = ui.menu_button("Drives", |ui| {
                     for drive in &state.drives {
                         let text = format!("{}  {} used", drive.root, format_bytes(drive.used));
                         if ui.button(text).clicked() {
@@ -120,19 +122,16 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                         }
                     }
                 });
+                // Re-read on opening, so a drive plugged in later shows up.
+                if menu.response.clicked() {
+                    state.drives = scanner::drives();
+                }
 
                 ui.add_space(8.0);
                 let label = ui.label("Minimum size");
                 ui.add(egui::DragValue::new(&mut state.min_size).range(0..=1_000_000))
                     .labelled_by(label.id);
-                egui::ComboBox::from_id_salt("unit")
-                    .width(48.0)
-                    .selected_text(state.unit.label())
-                    .show_ui(ui, |ui| {
-                        for unit in [Unit::Mb, Unit::Gb] {
-                            ui.selectable_value(&mut state.unit, unit, unit.label());
-                        }
-                    });
+                unit_picker(ui, "unit", &mut state.unit);
             });
 
             let p = theme::palette(ui.visuals().dark_mode);
@@ -222,7 +221,7 @@ fn results(state: &mut DiskState, ui: &mut Ui) {
 
 fn cards(state: &DiskState, report: &Report, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let large: u64 = report.files.iter().map(|f| f.size).sum();
+    let large = report.large;
     let share = 100.0 * large as f64 / report.progress.bytes.max(1) as f64;
     ui.columns(4, |columns| {
         stat_card(
@@ -365,7 +364,9 @@ fn show_in_folder(path: &std::path::Path) {
     // Explorer parses its own command line, so the quotes must be passed through untouched.
     // Windows file names cannot contain quotes.
     let argument = format!("/select,\"{}\"", path.display());
-    let _ = std::process::Command::new("explorer.exe")
+    // Full path: a bare name would run an explorer.exe placed next to ByteLens first.
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let _ = std::process::Command::new(std::path::Path::new(&windows).join("explorer.exe"))
         .raw_arg(argument)
         .spawn();
 }

@@ -98,14 +98,15 @@ impl Settings {
 
     /// Adds a folder to skip. Only full paths make sense.
     pub fn ignore(&mut self, folder: &str) -> Result<(), &'static str> {
-        let folder = folder.trim().trim_matches('"');
-        if !std::path::Path::new(folder).is_absolute() || folder.contains(['\r', '\n']) {
+        // The scan compares with Windows paths, which use backslashes.
+        let folder = folder.trim().trim_matches('"').replace('/', "\\");
+        if !std::path::Path::new(&folder).is_absolute() || folder.contains(['\r', '\n']) {
             return Err("Type a full path, such as C:\\Windows\\WinSxS");
         }
-        if self.ignored.iter().any(|f| f.eq_ignore_ascii_case(folder)) {
+        if self.ignored.iter().any(|f| f.eq_ignore_ascii_case(&folder)) {
             return Err("That folder is already in the list");
         }
-        self.ignored.push(folder.to_owned());
+        self.ignored.push(folder);
         Ok(())
     }
 
@@ -162,6 +163,10 @@ mod tests {
         settings.ignore(r"C:\a = b").unwrap();
         assert!(settings.ignore(r"c:\A = B").is_err());
         assert!(settings.ignore("relative").is_err());
+
+        let mut slashes = Settings::default();
+        slashes.ignore("C:/Windows/WinSxS").unwrap();
+        assert_eq!(slashes.ignored, [r"C:\Windows\WinSxS"]);
 
         let read = Settings::parse(&settings.serialize());
         assert_eq!(
