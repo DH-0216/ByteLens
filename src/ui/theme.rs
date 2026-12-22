@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 
 use crate::core::settings::ThemeChoice;
+use crate::ui::widgets::icon;
 
 pub struct Palette {
     pub primary: Color32,
@@ -129,6 +130,15 @@ fn fonts() -> FontDefinitions {
             .or_default()
             .insert(0, name.to_owned());
     }
+    fonts.font_data.insert(
+        icon::FONT.to_owned(),
+        Arc::new(FontData::from_static(lucide_icons::LUCIDE_FONT_BYTES)),
+    );
+    // A family of its own: its private code points would clash with egui's emoji icons.
+    fonts.families.insert(
+        FontFamily::Name(icon::FONT.into()),
+        vec![icon::FONT.to_owned()],
+    );
     fonts
 }
 

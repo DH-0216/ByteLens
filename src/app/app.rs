@@ -1,9 +1,10 @@
 //! Main window: sidebar, header and the active page.
 
-use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense, WidgetInfo};
+use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense};
 
 use super::registry;
-use crate::core::settings::{Settings, Shared, ThemeChoice};
+use crate::core::settings::{Settings, Shared};
+use crate::core::shell;
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::{self, Icon};
@@ -11,7 +12,6 @@ use crate::ui::widgets::icon::{self, Icon};
 pub struct MyApp {
     features: Vec<Box<dyn Feature>>,
     active: usize,
-    settings: Shared,
 }
 
 impl MyApp {
@@ -26,7 +26,6 @@ impl MyApp {
         Self {
             features,
             active: 0,
-            settings,
         }
     }
 
@@ -72,7 +71,7 @@ impl eframe::App for MyApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(24.0), Sense::hover());
-                    icon::paint(ui.painter(), rect.center(), 22.0, Icon::Logo, p.primary);
+                    icon::logo(ui.painter(), rect.center(), 22.0, p.primary);
                     let name = RichText::new("ByteLens")
                         .size(16.0)
                         .variation("wght", 600.0);
@@ -98,37 +97,75 @@ impl eframe::App for MyApp {
             .frame(
                 Frame::new()
                     .fill(p.container_lowest)
-                    .inner_margin(Margin::symmetric(24, 0)),
+                    // Right matches the sidebar's padding on the far left.
+                    .inner_margin(Margin {
+                        left: 24,
+                        right: 20,
+                        top: 0,
+                        bottom: 0,
+                    }),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let title = RichText::new(self.features[self.active].title()).heading();
                     ui.label(title.variation("wght", 600.0).color(p.on_surface));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (label, next, glyph) = if ui.visuals().dark_mode {
-                            ("Switch to light mode", ThemeChoice::Light, Icon::Sun)
-                        } else {
-                            ("Switch to dark mode", ThemeChoice::Dark, Icon::Moon)
-                        };
-                        let response = ui.add(Button::new("").min_size(egui::Vec2::splat(36.0)));
-                        let color = ui.style().interact(&response).text_color();
-                        icon::paint(ui.painter(), response.rect.center(), 16.0, glyph, color);
-                        // Icon-only, so screen readers need the label.
-                        response
-                            .widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
-                        if response.on_hover_text(label).clicked() {
-                            theme::choose(ui.ctx(), next);
-                            let mut settings = self.settings.borrow_mut();
-                            settings.theme = next;
-                            settings.save();
-                        }
+                        about_button(ui);
                         self.features[self.active].header(ui);
                     });
                 });
             });
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.container_lowest).inner_margin(24))
+            .frame(
+                Frame::new()
+                    .fill(p.container_lowest)
+                    // The deeper bottom margin is the strip the GitHub icon sits in.
+                    .inner_margin(Margin {
+                        left: 24,
+                        right: 24,
+                        top: 24,
+                        bottom: 40,
+                    }),
+            )
             .show(ui, |ui| self.features[self.active].ui(ui));
+
+        github_button(ui);
     }
+}
+
+/// The info button in the header and the small window it opens.
+fn about_button(ui: &mut egui::Ui) {
+    let response = icon::button(ui, Icon::Info, 16.0, 28.0, "About ByteLens");
+
+    egui::Popup::from_toggle_button_response(&response).show(|ui| {
+        ui.set_width(260.0);
+        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+            ui.label(
+                RichText::new("ByteLens")
+                    .size(16.0)
+                    .variation("wght", 600.0),
+            );
+            ui.small(concat!("Version ", env!("CARGO_PKG_VERSION")));
+            ui.label(env!("CARGO_PKG_DESCRIPTION"));
+            ui.label("Read-only: it never deletes, moves or changes your files.");
+            ui.separator();
+            ui.small("Published by DH-0216");
+            if ui.link("View on GitHub").clicked() {
+                shell::open_url(env!("CARGO_PKG_REPOSITORY"));
+            }
+        });
+    });
+}
+
+/// The link to the source code, in the bottom right corner of the window.
+fn github_button(ui: &egui::Ui) {
+    egui::Area::new(egui::Id::unique("github"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-22.0, -8.0))
+        .show(ui.ctx(), |ui| {
+            let label = "Open ByteLens on GitHub";
+            if icon::button(ui, Icon::Github, 16.0, 24.0, label).clicked() {
+                shell::open_url(env!("CARGO_PKG_REPOSITORY"));
+            }
+        });
 }

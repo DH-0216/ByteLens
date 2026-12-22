@@ -1,17 +1,18 @@
 //! The size limit inputs: a number with up/down arrows, and the MB / GB dropdown.
 
 use eframe::egui::{
-    self, ComboBox, CursorIcon, DragValue, Rect, Response, Sense, Shape, Stroke, Ui, WidgetInfo,
-    vec2,
+    self, ComboBox, CursorIcon, DragValue, Rect, Response, Sense, Ui, WidgetInfo, vec2,
 };
 
 use crate::core::settings::Unit;
+use crate::ui::widgets::icon::{self, Icon};
 
 /// Returns true when the unit changed.
 pub fn unit_picker(ui: &mut Ui, id: &str, unit: &mut Unit) -> bool {
     let mut changed = false;
     ComboBox::from_id_salt(id)
         .width(48.0)
+        .icon(icon::dropdown)
         .selected_text(unit.label())
         .show_ui(ui, |ui| {
             for choice in [Unit::Mb, Unit::Gb] {
@@ -71,7 +72,7 @@ pub fn size_input(ui: &mut Ui, value: &mut u64, label: Option<egui::Id>) -> bool
     save
 }
 
-/// Half-height button with a painted triangle, so two stack to the height of the field.
+/// Half-height button with a chevron, so two stack to the height of the field.
 fn arrow(ui: &mut Ui, rect: Rect, up: bool) -> Response {
     let id = ui.scope_id().with(("size arrow", up));
     let response = ui
@@ -82,13 +83,13 @@ fn arrow(ui: &mut Ui, rect: Rect, up: bool) -> Response {
     let visuals = ui.style().interact(&response);
     ui.painter()
         .rect_filled(rect.shrink(0.5), 3.0, visuals.weak_bg_fill);
-    let tip = if up { -2.5 } else { 2.5 };
-    let points = [vec2(-4.0, -tip), vec2(4.0, -tip), vec2(0.0, tip)];
-    ui.painter().add(Shape::convex_polygon(
-        points.map(|p| rect.center() + p).to_vec(),
-        visuals.fg_stroke.color,
-        Stroke::NONE,
-    ));
+    let chevron = if up {
+        Icon::ChevronUp
+    } else {
+        Icon::ChevronDown
+    };
+    let color = visuals.fg_stroke.color;
+    icon::paint(ui.painter(), rect.center(), 12.0, chevron, color);
     response
 }
 
@@ -102,6 +103,8 @@ mod tests {
     #[test]
     fn size_input_stays_compact_in_either_direction() {
         let ctx = egui::Context::default();
+        // Loads the icon font the arrows are drawn with.
+        crate::ui::theme::apply(&ctx);
         for layout in [
             Layout::left_to_right(Align::Center),
             Layout::right_to_left(Align::Center),

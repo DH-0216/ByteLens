@@ -1,13 +1,17 @@
 //! egui drawing for the disk page.
 
-use eframe::egui::{self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    self, Align, Atoms, Button, Layout, RichText, ScrollArea, TextEdit, Ui, WidgetInfo,
+};
 
 use super::scanner::{self, Progress, Report};
 use super::state::{DiskState, Sort, Status};
 use crate::core::format::{format_bytes, format_count, format_file_time};
+use crate::core::shell;
 use crate::ui::theme;
 use crate::ui::widgets::banner::banner;
 use crate::ui::widgets::data_table::cell;
+use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::stat_card::{card, stat_card};
@@ -242,13 +246,36 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
                         ui.label(RichText::new(text).small().color(p.on_surface_variant));
                         return;
                     };
-                    let (mut text, mut color) = (text.to_owned(), p.on_surface_variant);
-                    if state.sort == sort {
-                        text.push_str(if state.descending { " ↓" } else { " ↑" });
-                        color = p.secondary;
+                    let sorted = state.sort == sort;
+                    let color = if sorted {
+                        p.secondary
+                    } else {
+                        p.on_surface_variant
+                    };
+                    let mut atoms = Atoms::new(RichText::new(text).small().color(color));
+                    if sorted {
+                        let arrow = if state.descending {
+                            Icon::ArrowDown
+                        } else {
+                            Icon::ArrowUp
+                        };
+                        let arrow = RichText::new(arrow.unicode()).font(icon::font(12.0));
+                        atoms.push_right(arrow.color(color));
                     }
-                    let button = Button::new(RichText::new(text).small().color(color));
-                    if ui.add(button.frame(false)).clicked() {
+                    let response = ui.add(Button::new(atoms).frame(false));
+                    if sorted {
+                        // The arrow is a font character a screen reader cannot name.
+                        let order = if state.descending {
+                            "descending"
+                        } else {
+                            "ascending"
+                        };
+                        let label = format!("{text}, sorted {order}");
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(egui::Role::Button, true, label.clone())
+                        });
+                    }
+                    if response.clicked() {
                         *sort_by = Some(sort);
                     }
                 });
@@ -327,9 +354,5 @@ fn show_in_folder(path: &std::path::Path) {
     // Explorer parses its own command line, so the quotes must be passed through untouched.
     // Windows file names cannot contain quotes.
     let argument = format!("/select,\"{}\"", path.display());
-    // Full path: a bare name would run an explorer.exe placed next to ByteLens first.
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let _ = std::process::Command::new(std::path::Path::new(&windows).join("explorer.exe"))
-        .raw_arg(argument)
-        .spawn();
+    let _ = shell::explorer().raw_arg(argument).spawn();
 }
