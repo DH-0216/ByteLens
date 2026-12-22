@@ -29,7 +29,7 @@ impl Feature for Disk {
     }
 
     fn icon(&self) -> Icon {
-        Icon::Disk
+        Icon::HardDrive
     }
 
     fn title(&self) -> &'static str {

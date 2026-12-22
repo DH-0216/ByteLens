@@ -1,89 +1,69 @@
-//! Line icons drawn on a 16x16 grid with one stroke width.
+//! Icons come from the Lucide font. The app logo is the one drawn by hand, to match the .exe icon.
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Button, Color32, FontFamily, FontId, Painter, Pos2, Rect, Response, Stroke, Ui,
+    WidgetInfo, pos2, style::WidgetVisuals, vec2,
+};
+pub use lucide_icons::Icon;
 
-#[derive(Clone, Copy)]
-pub enum Icon {
-    Logo,
-    Disk,
-    Network,
-    Settings,
-    Sun,
-    Moon,
-    ChevronRight,
-    ChevronDown,
-    History,
+use crate::ui::theme;
+
+/// Name of the font family that `theme` loads the Lucide font into.
+pub const FONT: &str = "lucide";
+
+pub fn font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(FONT.into()))
 }
 
 pub fn paint(painter: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        icon.unicode(),
+        font(size),
+        color,
+    );
+}
+
+/// A button that is only its icon: no box, amber while hovered or focused.
+pub fn button(ui: &mut Ui, icon: Icon, size: f32, area: f32, label: &str) -> Response {
+    let response = ui.add(Button::new("").frame(false).min_size(vec2(area, area)));
+    let color = if response.hovered() || response.has_focus() {
+        theme::palette(ui.visuals().dark_mode).secondary
+    } else {
+        ui.visuals().widgets.inactive.fg_stroke.color
+    };
+    paint(ui.painter(), response.rect.center(), size, icon, color);
+    // Icon-only, so screen readers need the label.
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, label));
+    response.on_hover_text(label)
+}
+
+/// The arrow of a dropdown.
+pub fn dropdown(ui: &Ui, rect: Rect, visuals: &WidgetVisuals, open: bool) {
+    let arrow = if open {
+        Icon::ChevronUp
+    } else {
+        Icon::ChevronDown
+    };
+    paint(
+        ui.painter(),
+        rect.center(),
+        14.0,
+        arrow,
+        visuals.fg_stroke.color,
+    );
+}
+
+/// The ByteLens mark: a magnifier over two bytes, on a 16x16 grid.
+pub fn logo(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     let scale = size / 16.0;
     let at = |x: f32, y: f32| center + vec2(x - 8.0, y - 8.0) * scale;
     let stroke = Stroke::new(1.5 * scale, color);
-    let line = |points: &[(f32, f32)]| {
-        let points = points.iter().map(|&(x, y)| at(x, y)).collect();
-        painter.add(Shape::line(points, stroke));
-    };
-    let ring = |x: f32, y: f32, r: f32| {
-        painter.circle_stroke(at(x, y), r * scale, stroke);
-    };
-    let dot = |x: f32, y: f32| {
+    painter.circle_stroke(at(7.0, 7.0), 5.5 * scale, stroke);
+    painter.line_segment([at(11.0, 11.0), at(15.0, 15.0)], stroke);
+    for (x, y) in [(5.5, 5.5), (8.5, 8.5)] {
         painter.circle_filled(at(x, y), 1.1 * scale, color);
-    };
-
-    match icon {
-        Icon::ChevronRight => line(&[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
-        Icon::ChevronDown => line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
-        Icon::History => {
-            // A clock face.
-            ring(8.0, 8.0, 6.5);
-            line(&[(8.0, 4.5), (8.0, 8.0), (10.5, 9.5)]);
-        }
-        Icon::Logo => {
-            ring(7.0, 7.0, 5.5);
-            line(&[(11.0, 11.0), (15.0, 15.0)]);
-            dot(5.5, 5.5);
-            dot(8.5, 8.5);
-        }
-        Icon::Disk => {
-            let body = Rect::from_min_max(at(1.5, 3.5), at(14.5, 12.5));
-            painter.rect_stroke(body, 2.0 * scale, stroke, StrokeKind::Middle);
-            line(&[(1.5, 8.0), (14.5, 8.0)]);
-            dot(11.5, 10.3);
-        }
-        Icon::Network => {
-            line(&[(1.5, 9.0), (6.0, 5.0), (9.0, 8.0), (14.5, 2.5)]);
-            for (x, top) in [(3.0, 12.0), (6.5, 10.0), (10.0, 11.0), (13.5, 7.5)] {
-                line(&[(x, top), (x, 14.5)]);
-            }
-        }
-        Icon::Settings => {
-            ring(8.0, 8.0, 2.0);
-            ring(8.0, 8.0, 5.0);
-            spokes(8, 5.0, 7.0, &line);
-        }
-        Icon::Sun => {
-            ring(8.0, 8.0, 3.0);
-            spokes(8, 5.5, 7.5, &line);
-        }
-        Icon::Moon => {
-            // Two arcs meeting at both tips of the crescent.
-            let outer = (0..=16).map(|i| arc(8.0, 8.0, 6.0, 2.4 + 265.2 * i as f32 / 16.0));
-            let inner = (0..=10).map(|i| arc(11.5, 4.5, 4.5, 213.6 - 157.2 * i as f32 / 10.0));
-            let points: Vec<_> = outer.chain(inner).collect();
-            line(&points);
-        }
-    }
-}
-
-fn arc(cx: f32, cy: f32, r: f32, degrees: f32) -> (f32, f32) {
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    (cx + r * cos, cy + r * sin)
-}
-
-fn spokes(count: u32, from: f32, to: f32, line: &impl Fn(&[(f32, f32)])) {
-    for i in 0..count {
-        let degrees = 360.0 * i as f32 / count as f32;
-        line(&[arc(8.0, 8.0, from, degrees), arc(8.0, 8.0, to, degrees)]);
     }
 }
 

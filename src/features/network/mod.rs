@@ -27,7 +27,7 @@ impl Feature for Network {
     }
 
     fn icon(&self) -> Icon {
-        Icon::Network
+        Icon::ChartNoAxesCombined
     }
 
     fn title(&self) -> &'static str {

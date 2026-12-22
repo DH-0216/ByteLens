@@ -2,9 +2,13 @@
 name = "bytelens"
 version = "0.1.0"
 edition = "2024"
+description = "Shows where your disk space and network data go."
+repository = "https://github.com/DH-0216/ByteLens"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+# Icon font. Pinned: Lucide 1.0 dropped brand icons, and the GitHub one is used.
+lucide-icons = "=0.576.0"
 windows = { version = "0.62", features = ["Networking_Connectivity", "Foundation", "Foundation_Collections"] }
 
 # Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
@@ -29,3 +33,23 @@ features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
 ]
+
+# Builds the Windows setup.exe: cargo packager --release
+[package.metadata.packager]
+product-name = "ByteLens"
+publisher = "DH-0216"
+identifier = "com.github.dh-0216.bytelens"
+before-packaging-command = "cargo build --release --locked"
+binaries = [{ path = "bytelens", main = true }]
+binaries-dir = "target/release"
+out-dir = "target/packager"
+formats = ["nsis"]
+icons = ["assets/icon.ico"]
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icon.ico"
+template = "assets/installer/installer.nsi"
+header-image = "assets/installer/header.bmp"
+sidebar-image = "assets/installer/sidebar.bmp"
+# Sharp text on scaled displays; without it Windows stretches the installer and it looks blurry.
+preinstall-section = "ManifestDPIAware true"

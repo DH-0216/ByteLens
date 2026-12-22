@@ -10,6 +10,7 @@ use super::view::{header, mono, rows, text};
 use crate::core::format::format_bytes;
 use crate::core::worker::Worker;
 use crate::ui::theme;
+use crate::ui::widgets::icon;
 
 enum Message {
     Day(Day),
@@ -111,6 +112,7 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
         let combo = ComboBox::from_id_salt("history-app")
             .selected_text(selected)
             .width(280.0)
+            .icon(icon::dropdown)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut history.app, None, everything);
                 for (name, (received, sent)) in &apps {
