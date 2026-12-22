@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # ByteLens uses Windows APIs, so it only builds on Windows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo fmt --check
+      # module_inception: src/app/app.rs is named after its folder on purpose.
+      - run: cargo clippy --all-targets --locked -- -D warnings -A clippy::module_inception
+      - run: cargo test --locked
