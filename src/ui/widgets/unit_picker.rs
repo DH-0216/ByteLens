@@ -17,7 +17,9 @@ pub fn unit_picker(ui: &mut Ui, id: &str, unit: &mut Unit) -> bool {
             for choice in [Unit::Mb, Unit::Gb] {
                 changed |= ui.selectable_value(unit, choice, choice.label()).changed();
             }
-        });
+        })
+        .response
+        .on_hover_cursor(CursorIcon::PointingHand);
     changed
 }
 
@@ -72,7 +74,9 @@ pub fn size_input(ui: &mut Ui, value: &mut u64, label: Option<egui::Id>) -> bool
 /// Half-height button with a painted triangle, so two stack to the height of the field.
 fn arrow(ui: &mut Ui, rect: Rect, up: bool) -> Response {
     let id = ui.scope_id().with(("size arrow", up));
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
     let name = if up { "Increase size" } else { "Decrease size" };
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     let visuals = ui.style().interact(&response);

@@ -12,6 +12,7 @@ pub enum Icon {
     Moon,
     ChevronRight,
     ChevronDown,
+    History,
 }
 
 pub fn paint(painter: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
@@ -32,6 +33,11 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, icon: Icon, color: Colo
     match icon {
         Icon::ChevronRight => line(&[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
         Icon::ChevronDown => line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
+        Icon::History => {
+            // A clock face.
+            ring(8.0, 8.0, 6.5);
+            line(&[(8.0, 4.5), (8.0, 8.0), (10.5, 9.5)]);
+        }
         Icon::Logo => {
             ring(7.0, 7.0, 5.5);
             line(&[(11.0, 11.0), (15.0, 15.0)]);

@@ -118,7 +118,10 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
                     ui.selectable_value(&mut history.app, Some((*name).to_owned()), label);
                 }
             });
-        combo.response.widget_info(|| {
+        let response = combo
+            .response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
             WidgetInfo::labeled(egui::Role::ComboBox, true, "Application shown in the chart")
         });
         if history.done {
@@ -160,7 +163,12 @@ fn bars(days: &[Day], app: Option<&str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let values: Vec<_> = days.iter().map(|d| of_day(d, app)).collect();
     let top = values.iter().map(|v| v.0 + v.1).max().unwrap_or(0).max(1);
-    ui.small(format!("Tallest day {}", format_bytes(top)));
+    ui.horizontal(|ui| {
+        ui.small(format!("Tallest day {}", format_bytes(top)));
+        // The bar colors, named.
+        ui.colored_label(p.primary, "Download");
+        ui.colored_label(p.secondary, "Upload");
+    });
 
     let size = vec2(ui.available_width(), 90.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -178,7 +186,11 @@ fn bars(days: &[Day], app: Option<&str>, ui: &mut Ui) {
             pos2(slot.left() + 2.0, slot.bottom() - height),
             pos2(slot.right() - 2.0, slot.bottom()),
         );
-        ui.painter().rect_filled(bar, 2.0, p.primary);
+        // Upload on top: the whole bar in its color, then the download share over the bottom.
+        ui.painter().rect_filled(bar, 2.0, p.amber);
+        let mut down = bar;
+        down.set_top(bar.bottom() - height * received as f32 / (received + sent).max(1) as f32);
+        ui.painter().rect_filled(down, 2.0, p.primary);
 
         let label = format!(
             "{}/{}: {} downloaded, {} uploaded",

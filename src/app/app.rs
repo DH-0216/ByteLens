@@ -37,8 +37,7 @@ impl MyApp {
         let response = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding.x = 34.0;
-                // The design has no border on sidebar rows.
-                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                theme::quiet_selection(ui);
                 ui.add(button.min_size(egui::vec2(0.0, 34.0)))
             })
             .inner;
@@ -84,7 +83,6 @@ impl eframe::App for MyApp {
                     for index in 0..last {
                         self.nav_item(ui, index);
                     }
-                    ui.add_enabled(false, Button::new("More coming soon").frame(false));
                 });
                 ui.with_layout(
                     Layout::bottom_up(Align::LEFT).with_cross_justify(true),
@@ -99,7 +97,7 @@ impl eframe::App for MyApp {
             .exact_size(64.0)
             .frame(
                 Frame::new()
-                    .fill(p.background)
+                    .fill(p.container_lowest)
                     .inner_margin(Margin::symmetric(24, 0)),
             )
             .show(ui, |ui| {
@@ -130,7 +128,7 @@ impl eframe::App for MyApp {
             });
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.background).inner_margin(24))
+            .frame(Frame::new().fill(p.container_lowest).inner_margin(24))
             .show(ui, |ui| self.features[self.active].ui(ui));
     }
 }

@@ -44,21 +44,23 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
     }
 
     ui.horizontal(|ui| {
+        theme::quiet_selection(ui);
+
         ui.selectable_value(&mut state.tab, Tab::Connections, "Connections");
         ui.selectable_value(&mut state.tab, Tab::ByApp, "By app");
         ui.selectable_value(&mut state.tab, Tab::Adapters, "Adapters");
-        ui.selectable_value(&mut state.tab, Tab::History, "History");
 
-        // Only these two tabs show data used, so only they report why it is missing.
-        if matches!(state.tab, Tab::Connections | Tab::ByApp) {
-            // Right to left, so the first item added is the rightmost.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(error) = state.counting_problem() {
-                    let error = RichText::new(error).color(ui.visuals().error_fg_color);
-                    ui.add(Label::new(error).truncate());
-                }
-            });
-        }
+        // Right to left, so the first item added is the rightmost.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            history_tab(ui, &mut state.tab);
+            // Only these two tabs show data used, so only they report why it is missing.
+            if matches!(state.tab, Tab::Connections | Tab::ByApp)
+                && let Some(error) = state.counting_problem()
+            {
+                let error = RichText::new(error).color(ui.visuals().error_fg_color);
+                ui.add(Label::new(error).truncate());
+            }
+        });
     });
 
     let needle = state.filter.to_lowercase();
@@ -77,6 +79,30 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         Tab::Adapters => adapters(&data.adapters, ui),
         Tab::History => history_view::page(&mut state.history, &needle, ui),
     });
+}
+
+/// The History tab, shown as a clock icon.
+fn history_tab(ui: &mut Ui, tab: &mut Tab) {
+    let selected = *tab == Tab::History;
+    let button = Button::selectable(selected, "").min_size(egui::vec2(40.0, 32.0));
+    let response = ui.add(button);
+    let color = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.style().interact(&response).text_color()
+    };
+    icon::paint(
+        ui.painter(),
+        response.rect.center(),
+        16.0,
+        Icon::History,
+        color,
+    );
+    // Icon-only, so screen readers need the label.
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, selected, "History"));
+    if response.on_hover_text("History").clicked() {
+        *tab = Tab::History;
+    }
 }
 
 fn cards(data: &Data, ui: &mut Ui) {
@@ -110,7 +136,7 @@ fn cards(data: &Data, ui: &mut Ui) {
             "Upload speed",
             &format_speed(up),
             &format!("{} total since startup", format_bytes(sent)),
-            Some(p.primary),
+            Some(p.secondary),
         );
         stat_card(
             &mut columns[2],
@@ -134,7 +160,6 @@ fn cards(data: &Data, ui: &mut Ui) {
 
 fn chart(data: &Data, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let upload = p.on_surface_variant;
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
     // A floor of about 12 KB/s, so an idle line does not fill the chart with noise.
     let top = data
@@ -148,7 +173,7 @@ fn chart(data: &Data, ui: &mut Ui) {
             ui.label(title.variation("wght", 600.0));
             ui.small(format!("Peak scale {}", format_speed(top)));
             ui.colored_label(p.primary, format!("Download {}", format_speed(down)));
-            ui.colored_label(upload, format!("Upload {}", format_speed(up)));
+            ui.colored_label(p.secondary, format!("Upload {}", format_speed(up)));
         });
 
         let size = egui::vec2(ui.available_width(), 96.0);
@@ -176,7 +201,7 @@ fn chart(data: &Data, ui: &mut Ui) {
             ui.painter()
                 .add(Shape::line(points, Stroke::new(2.0, color)));
         };
-        series(|s| s.1, upload);
+        series(|s| s.1, p.amber);
         series(|s| s.0, p.primary);
     });
 }
