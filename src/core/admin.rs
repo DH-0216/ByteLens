@@ -1,4 +1,4 @@
-//! "Am I running as admin?" and restarting elevated.
+//! "Am I running as admin?" and starting again elevated.
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -21,9 +21,6 @@ pub fn is_admin() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
-/// Makes the elevated copy open on the Network page.
-pub const NETWORK_ARGUMENT: &str = "--network";
-
 /// Quotes one argument. A trailing backslash, as in `C:\`, would otherwise escape the quote.
 fn quote(argument: &str) -> String {
     let argument = argument.replace('"', "");
@@ -31,14 +28,15 @@ fn quote(argument: &str) -> String {
     format!("\"{argument}{}\"", "\\".repeat(slashes))
 }
 
-/// Starts an elevated copy with one argument. Returns false if the user declined the Windows prompt.
-pub fn restart_as_admin(argument: &OsStr) -> bool {
+/// Starts an elevated copy, passing the argument on. Returns false if the user declined the Windows prompt.
+pub fn restart_as_admin(argument: Option<&OsStr>) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
     let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
     let (verb, file) = (wide("runas".as_ref()), wide(exe.as_os_str()));
-    let parameters = wide(quote(&argument.to_string_lossy()).as_ref());
+    let parameters = argument.map(|a| quote(&a.to_string_lossy()));
+    let parameters = wide(parameters.unwrap_or_default().as_ref());
     let null = std::ptr::null();
     // SAFETY: both strings are NUL-terminated and outlive the call.
     let result = unsafe {

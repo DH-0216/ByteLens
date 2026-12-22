@@ -1,11 +1,10 @@
-//! "Run as administrator" notice.
+//! A highlighted notice above a page.
 
-use eframe::egui::{Align, Button, Frame, Layout, Stroke, Ui};
+use eframe::egui::{Frame, Stroke, Ui};
 
 use crate::ui::theme;
 
-/// Returns true when the action button, if any, is clicked.
-pub fn banner(ui: &mut Ui, text: &str, action: Option<&str>) -> bool {
+pub fn banner(ui: &mut Ui, text: &str) {
     let p = theme::palette(ui.visuals().dark_mode);
     Frame::new()
         .fill(p.tertiary.gamma_multiply(0.1))
@@ -16,12 +15,8 @@ pub fn banner(ui: &mut Ui, text: &str, action: Option<&str>) -> bool {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(text);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    action.is_some_and(|action| ui.add(Button::new(action)).clicked())
-                })
-                .inner
-            })
-            .inner
-        })
-        .inner
+                // The notice spans the page.
+                ui.allocate_space(ui.available_size_before_wrap());
+            });
+        });
 }

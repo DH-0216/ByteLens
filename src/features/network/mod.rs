@@ -2,6 +2,8 @@
 
 mod adapters;
 mod connections;
+mod history;
+mod history_view;
 mod model;
 mod names;
 mod state;
@@ -30,6 +32,11 @@ impl Feature for Network {
 
     fn title(&self) -> &'static str {
         "Network usage"
+    }
+
+    fn start(&mut self, ctx: &egui::Context) {
+        self.state.start(ctx);
+        self.state.history.load(ctx);
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {

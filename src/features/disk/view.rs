@@ -1,12 +1,9 @@
 //! egui drawing for the disk page.
 
-use eframe::egui::{
-    self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui, ViewportCommand,
-};
+use eframe::egui::{self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui};
 
 use super::scanner::{self, Progress, Report};
 use super::state::{DiskState, Sort, Status};
-use crate::core::admin;
 use crate::core::format::{format_bytes, format_count, format_file_time};
 use crate::ui::theme;
 use crate::ui::widgets::banner::banner;
@@ -16,7 +13,7 @@ use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::stat_card::{card, stat_card};
 use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
-/// Files this large are highlighted in the warning color.
+/// Files this large are highlighted in amber.
 const HUGE: u64 = 10 << 30;
 
 /// The filter box in the page header.
@@ -29,21 +26,15 @@ pub fn filter(state: &mut DiskState, ui: &mut Ui) {
 pub fn page(state: &mut DiskState, ui: &mut Ui) {
     state.sync_defaults();
     state.poll();
-    let is_admin = admin::is_admin();
 
     if let Status::Done(report) = &state.status
         && report.progress.skipped > 0
     {
-        let mut text = format!(
+        let text = format!(
             "{} folders or files could not be read, so totals are incomplete.",
             format_count(report.progress.skipped)
         );
-        if !is_admin {
-            text.push_str(" Run as administrator to scan more.");
-        }
-        if banner(ui, &text, (!is_admin).then_some("Restart as admin")) {
-            restart(ui, &state.scanned);
-        }
+        banner(ui, &text);
         ui.add_space(8.0);
     }
 
@@ -59,27 +50,8 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
         ),
         Status::Scanning { progress, .. } => scanning(state, progress, ui),
         Status::Done(_) => results(state, ui),
-        Status::Denied if !is_admin => {
-            message(
-                ui,
-                "Administrator permission needed",
-                "Windows does not let a standard account read this folder. Restart ByteLens \
-                 as administrator to inspect it. Every scan stays read-only.",
-            );
-            ui.vertical_centered(|ui| {
-                if ui.button("Restart as admin").clicked() {
-                    restart(ui, &state.scanned);
-                }
-            });
-        }
         Status::Denied => message(ui, "Access denied", "Windows refused to list this folder."),
         Status::Failed(error) => message(ui, "Could not scan that folder", error),
-    }
-}
-
-fn restart(ui: &Ui, folder: &std::path::Path) {
-    if admin::restart_as_admin(folder.as_os_str()) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
 }
 
@@ -136,7 +108,7 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                 let p = theme::palette(ui.visuals().dark_mode);
                 if scanning {
                     cancel = ui.button("Cancel").clicked();
-                    ui.add(egui::Spinner::new());
+                    ui.add(egui::Spinner::new().size(18.0));
                 } else {
                     let text = RichText::new("Scan").color(p.background);
                     start |= ui.add(Button::new(text).fill(p.primary)).clicked();
@@ -164,7 +136,10 @@ fn scanning(state: &DiskState, progress: &Progress, ui: &mut Ui) {
         // A percentage is only honest when the total is known: a whole drive.
         if let Some(used) = state.drive_used(&state.scanned).filter(|&u| u > 0) {
             let fraction = (progress.bytes as f32 / used as f32).min(0.99);
-            ui.add(egui::ProgressBar::new(fraction).show_percentage());
+            // The default fill is the selection tint, too faint to see in dark mode.
+            let fill = theme::palette(ui.visuals().dark_mode).amber;
+            ui.add(egui::ProgressBar::new(fraction).fill(fill));
+            ui.small(format!("{:.0}%", fraction * 100.0));
         }
         let current = format!("Inspecting: {}", progress.current.display());
         ui.add(egui::Label::new(RichText::new(current).monospace().small()).truncate());
@@ -231,7 +206,7 @@ fn cards(state: &DiskState, report: &Report, ui: &mut Ui) {
             "Space used by large files",
             &format_bytes(large),
             &format!("{share:.1}% of scanned"),
-            Some(p.tertiary),
+            Some(p.secondary),
         );
         stat_card(
             &mut columns[3],
@@ -249,7 +224,7 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
     const BAR: f32 = 80.0;
     const MODIFIED: f32 = 124.0;
     const KIND: f32 = 96.0;
-    const OPEN: f32 = 56.0;
+    const OPEN: f32 = 72.0;
 
     let p = theme::palette(ui.visuals().dark_mode);
     let largest = report.files.first().map_or(1, |f| f.size.max(1));
@@ -257,7 +232,7 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
         // 6 gaps between 7 columns, plus room for the scroll bar.
         let gap = ui.spacing().item_spacing.x;
         let fixed = SIZE + BAR + MODIFIED + KIND + OPEN + 6.0 * gap + 16.0;
-        let flexible = (ui.available_width() - fixed).max(240.0);
+        let flexible = (ui.available_width() - fixed).max(160.0);
         let (name_width, path_width) = (flexible * 0.4, flexible * 0.6);
 
         ui.horizontal(|ui| {
@@ -270,7 +245,7 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
                     let (mut text, mut color) = (text.to_owned(), p.on_surface_variant);
                     if state.sort == sort {
                         text.push_str(if state.descending { " ↓" } else { " ↑" });
-                        color = p.primary;
+                        color = p.secondary;
                     }
                     let button = Button::new(RichText::new(text).small().color(color));
                     if ui.add(button.frame(false)).clicked() {
@@ -300,7 +275,7 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
                 for &index in &state.rows[visible] {
                     let file = &report.files[index];
                     let color = if file.size >= HUGE {
-                        p.tertiary
+                        p.amber
                     } else {
                         p.primary
                     };

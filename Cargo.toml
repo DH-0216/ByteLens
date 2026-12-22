@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+windows = { version = "0.62", features = ["Networking_Connectivity", "Foundation", "Foundation_Collections"] }
 
 # Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
 # file names with emoji do not draw as boxes.
@@ -26,4 +27,5 @@ features = [
     "Win32_System_Com",
     "Win32_System_Diagnostics_Etw",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
 ]

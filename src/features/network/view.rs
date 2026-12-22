@@ -3,21 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{
-    self, Button, Color32, Label, RichText, ScrollArea, Sense, Shape, Stroke, Ui, ViewportCommand,
+    self, Align, Button, Color32, Label, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui,
     WidgetInfo, pos2,
 };
 
+use super::history_view;
 use super::model::{Adapter, Connection};
 use super::state::{Data, HISTORY, NetworkState, Tab};
 use super::traffic;
-use crate::core::admin;
 use crate::core::format::{format_bytes, format_count};
 use crate::ui::theme;
 use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::stat_card::{card, stat_card};
 
-const ROW: f32 = 32.0;
+pub(super) const ROW: f32 = 32.0;
 
 /// Bytes per second, in the same units as file sizes.
 fn format_speed(bytes_per_second: f64) -> String {
@@ -25,7 +25,6 @@ fn format_speed(bytes_per_second: f64) -> String {
 }
 
 pub fn page(state: &mut NetworkState, ui: &mut Ui) {
-    state.start(ui.ctx());
     let data = state.data.clone();
     let data = data.lock().unwrap_or_else(|e| e.into_inner());
     if !data.ready {
@@ -38,27 +37,31 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
 
     cards(&data, ui);
     ui.add_space(8.0);
-    chart(&data, ui);
-    ui.add_space(8.0);
+    // The live chart gives its room to the history, which has its own.
+    if state.tab != Tab::History {
+        chart(&data, ui);
+        ui.add_space(8.0);
+    }
 
     ui.horizontal(|ui| {
+        theme::quiet_selection(ui);
+
         ui.selectable_value(&mut state.tab, Tab::Connections, "Connections");
         ui.selectable_value(&mut state.tab, Tab::ByApp, "By app");
         ui.selectable_value(&mut state.tab, Tab::Adapters, "Adapters");
-    });
 
-    if let Some(error) = &state.trace_error {
-        ui.colored_label(ui.visuals().error_fg_color, error);
-    } else if !data.counting && !admin::is_admin() && state.tab != Tab::Adapters {
-        ui.horizontal(|ui| {
-            if ui.button("Restart as admin").clicked()
-                && admin::restart_as_admin(admin::NETWORK_ARGUMENT.as_ref())
+        // Right to left, so the first item added is the rightmost.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            history_tab(ui, &mut state.tab);
+            // Only these two tabs show data used, so only they report why it is missing.
+            if matches!(state.tab, Tab::Connections | Tab::ByApp)
+                && let Some(error) = state.counting_problem()
             {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                let error = RichText::new(error).color(ui.visuals().error_fg_color);
+                ui.add(Label::new(error).truncate());
             }
-            ui.label("to see how much data each app uses.");
         });
-    }
+    });
 
     let needle = state.filter.to_lowercase();
     let matching: Vec<&Connection> = data
@@ -74,7 +77,32 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         Tab::Connections => connections(&data, &matching, &mut state.expanded, ui),
         Tab::ByApp => by_app(&data, &matching, &needle, ui),
         Tab::Adapters => adapters(&data.adapters, ui),
+        Tab::History => history_view::page(&mut state.history, &needle, ui),
     });
+}
+
+/// The History tab, shown as a clock icon.
+fn history_tab(ui: &mut Ui, tab: &mut Tab) {
+    let selected = *tab == Tab::History;
+    let button = Button::selectable(selected, "").min_size(egui::vec2(40.0, 32.0));
+    let response = ui.add(button);
+    let color = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.style().interact(&response).text_color()
+    };
+    icon::paint(
+        ui.painter(),
+        response.rect.center(),
+        16.0,
+        Icon::History,
+        color,
+    );
+    // Icon-only, so screen readers need the label.
+    response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, selected, "History"));
+    if response.on_hover_text("History").clicked() {
+        *tab = Tab::History;
+    }
 }
 
 fn cards(data: &Data, ui: &mut Ui) {
@@ -108,7 +136,7 @@ fn cards(data: &Data, ui: &mut Ui) {
             "Upload speed",
             &format_speed(up),
             &format!("{} total since startup", format_bytes(sent)),
-            Some(p.primary),
+            Some(p.secondary),
         );
         stat_card(
             &mut columns[2],
@@ -132,7 +160,6 @@ fn cards(data: &Data, ui: &mut Ui) {
 
 fn chart(data: &Data, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let upload = p.on_surface_variant;
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
     // A floor of about 12 KB/s, so an idle line does not fill the chart with noise.
     let top = data
@@ -146,7 +173,7 @@ fn chart(data: &Data, ui: &mut Ui) {
             ui.label(title.variation("wght", 600.0));
             ui.small(format!("Peak scale {}", format_speed(top)));
             ui.colored_label(p.primary, format!("Download {}", format_speed(down)));
-            ui.colored_label(upload, format!("Upload {}", format_speed(up)));
+            ui.colored_label(p.secondary, format!("Upload {}", format_speed(up)));
         });
 
         let size = egui::vec2(ui.available_width(), 96.0);
@@ -174,13 +201,13 @@ fn chart(data: &Data, ui: &mut Ui) {
             ui.painter()
                 .add(Shape::line(points, Stroke::new(2.0, color)));
         };
-        series(|s| s.1, upload);
+        series(|s| s.1, p.amber);
         series(|s| s.0, p.primary);
     });
 }
 
 /// Column widths as fractions of the table, and the header row.
-fn header<const N: usize>(ui: &mut Ui, columns: [(&str, f32); N]) -> [f32; N] {
+pub(super) fn header<const N: usize>(ui: &mut Ui, columns: [(&str, f32); N]) -> [f32; N] {
     let p = theme::palette(ui.visuals().dark_mode);
     let gaps = ui.spacing().item_spacing.x * N as f32 + 12.0;
     let width = (ui.available_width() - gaps).max(400.0);
@@ -196,17 +223,17 @@ fn header<const N: usize>(ui: &mut Ui, columns: [(&str, f32); N]) -> [f32; N] {
     widths
 }
 
-fn text(ui: &mut Ui, width: f32, content: impl Into<egui::WidgetText>) {
+pub(super) fn text(ui: &mut Ui, width: f32, content: impl Into<egui::WidgetText>) {
     cell(ui, width, ROW, |ui| {
         ui.add(Label::new(content).truncate());
     });
 }
 
-fn mono(content: impl ToString) -> RichText {
+pub(super) fn mono(content: impl ToString) -> RichText {
     RichText::new(content.to_string()).monospace().small()
 }
 
-fn rows(ui: &mut Ui, count: usize, mut row: impl FnMut(&mut Ui, usize)) {
+pub(super) fn rows(ui: &mut Ui, count: usize, mut row: impl FnMut(&mut Ui, usize)) {
     if count == 0 {
         ui.label("Nothing to show. Clear the filter to see everything.");
         return;
@@ -281,22 +308,37 @@ fn toggle(ui: &mut Ui, app: &str, open: bool) -> bool {
 }
 
 fn connections(data: &Data, found: &[&Connection], expanded: &mut BTreeSet<String>, ui: &mut Ui) {
-    let [app, remote, local, status, down, up] = header(
-        ui,
-        [
-            ("Application", 0.22),
-            ("Connected to", 0.27),
-            ("Local address", 0.21),
-            ("State", 0.12),
-            ("Download", 0.09),
-            ("Upload", 0.09),
-        ],
-    );
     let lines = grouped(found, expanded);
+    // The address and state columns say nothing until an app is open, so they are not drawn.
+    let open = lines.iter().any(|line| matches!(line, Row::Connection(_)));
+    let [app, remote, local, status, down, up] = if open {
+        header(
+            ui,
+            [
+                ("Application", 0.22),
+                ("Connected to", 0.27),
+                ("Local address", 0.21),
+                ("State", 0.12),
+                ("Download", 0.09),
+                ("Upload", 0.09),
+            ],
+        )
+    } else {
+        let [app, count, down, up] = header(
+            ui,
+            [
+                ("Application", 0.4),
+                ("Connections", 0.3),
+                ("Download", 0.15),
+                ("Upload", 0.15),
+            ],
+        );
+        [app, count, 0.0, 0.0, down, up]
+    };
     rows(ui, lines.len(), |ui, i| match lines[i] {
-        Row::App(name, count, open) => {
+        Row::App(name, count, expanded_now) => {
             cell(ui, app, ROW, |ui| {
-                if toggle(ui, name, open) && !expanded.remove(name) {
+                if toggle(ui, name, expanded_now) && !expanded.remove(name) {
                     expanded.insert(name.to_owned());
                 }
             });
@@ -306,8 +348,11 @@ fn connections(data: &Data, found: &[&Connection], expanded: &mut BTreeSet<Strin
                 "connections"
             };
             text(ui, remote, RichText::new(format!("{count} {noun}")).small());
-            text(ui, local, "");
-            text(ui, status, "");
+            // Keeps Download and Upload in their columns beside open apps.
+            if open {
+                text(ui, local, "");
+                text(ui, status, "");
+            }
             usage(ui, [down, up], data.counting, data.app_bytes.get(name));
         }
         Row::Connection(c) => {

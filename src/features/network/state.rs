@@ -9,6 +9,7 @@ use eframe::egui;
 
 use super::adapters;
 use super::connections;
+use super::history_view::History;
 use super::model::{Adapter, Connection};
 use super::traffic::{self, Key, Totals, Trace};
 use crate::core::admin;
@@ -65,6 +66,7 @@ pub enum Tab {
     Connections,
     ByApp,
     Adapters,
+    History,
 }
 
 #[derive(Default)]
@@ -72,6 +74,7 @@ pub struct NetworkState {
     pub data: Arc<Mutex<Data>>,
     pub tab: Tab,
     pub filter: String,
+    pub history: History,
     /// Apps whose connections are shown.
     pub expanded: BTreeSet<String>,
     /// Why bytes are not being counted, despite admin rights.
@@ -82,7 +85,16 @@ pub struct NetworkState {
 }
 
 impl NetworkState {
-    /// Starts sampling on the first visit. It runs on so the chart has no gaps.
+    /// Why the data used figures are missing or have stopped.
+    pub fn counting_problem(&self) -> Option<&str> {
+        if self.trace.as_ref().is_some_and(Trace::lost) {
+            Some("Counting stopped. Another ByteLens window may have taken over.")
+        } else {
+            self.trace_error.as_deref()
+        }
+    }
+
+    /// Starts sampling when the app opens, so the chart and the byte counts miss nothing.
     pub fn start(&mut self, ctx: &egui::Context) {
         if self.sampler.is_some() {
             return;
