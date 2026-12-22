@@ -154,49 +154,9 @@ pub fn drives() -> Vec<Drive> {
         .collect()
 }
 
-/// The user's Downloads folder, wherever they moved it.
-pub fn downloads() -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
-
-    let mut wide: *mut u16 = std::ptr::null_mut();
-    // SAFETY: on success `wide` is a NUL-terminated string; it is freed in every case, as required.
-    unsafe {
-        let status = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut wide);
-        let folder = (status == 0).then(|| {
-            let length = (0..).take_while(|&i| *wide.add(i) != 0).count();
-            let text = std::slice::from_raw_parts(wide, length);
-            PathBuf::from(std::ffi::OsString::from_wide(text))
-        });
-        CoTaskMemFree(wide.cast());
-        folder
-    }
-}
-
-/// Writes a new CSV file; refuses to replace an existing one.
-pub fn export_csv(path: &Path, files: &[&FileInfo]) -> io::Result<()> {
-    use std::io::Write;
-
-    let mut out = io::BufWriter::new(std::fs::File::create_new(path)?);
-    // The BOM makes Excel read the file as UTF-8.
-    write!(out, "\u{feff}path,size_bytes,modified\r\n")?;
-    for file in files {
-        let path = file.path.to_string_lossy().replace('"', "\"\"");
-        let modified = crate::core::format::format_file_time(file.modified);
-        write!(out, "\"{path}\",{},{modified}\r\n", file.size)?;
-    }
-    out.flush()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_the_downloads_folder() {
-        assert!(downloads().is_some_and(|folder| folder.is_dir()));
-    }
 
     #[test]
     fn online_only_files_take_no_space() {
@@ -222,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_large_files_biggest_first_and_exports_them() {
+    fn finds_large_files_biggest_first() {
         let root = std::env::temp_dir().join(format!("bytelens-test-{}", std::process::id()));
         std::fs::create_dir_all(root.join("sub")).unwrap();
         std::fs::write(root.join("small.bin"), [0; 10]).unwrap();
@@ -238,13 +198,6 @@ mod tests {
         let skip = [root.join("SUB").to_string_lossy().into_owned() + "\\"];
         let without = scan(&root, 100, &skip, &AtomicBool::new(false), &|_| {}).unwrap();
         assert_eq!(without.progress.files, 2);
-
-        let csv = root.join("out.csv");
-        let rows: Vec<&FileInfo> = report.files.iter().collect();
-        export_csv(&csv, &rows).unwrap();
-        let text = std::fs::read_to_string(&csv).unwrap();
-        assert!(text.contains("big, \u{e9}.bin\",200,"));
-        assert!(export_csv(&csv, &rows).is_err(), "must not overwrite");
 
         assert!(
             scan(

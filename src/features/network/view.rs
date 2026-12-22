@@ -13,14 +13,9 @@ use crate::ui::widgets::stat_card::{card, stat_card};
 
 const ROW: f32 = 32.0;
 
-/// Network speeds are quoted in bits, unlike file sizes.
+/// Bytes per second, in the same units as file sizes.
 fn format_speed(bytes_per_second: f64) -> String {
-    let bits = bytes_per_second * 8.0;
-    if bits >= 1e6 {
-        format!("{:.1} Mbps", bits / 1e6)
-    } else {
-        format!("{:.0} Kbps", bits / 1e3)
-    }
+    format!("{}/s", format_bytes(bytes_per_second as u64))
 }
 
 pub fn page(state: &mut NetworkState, ui: &mut Ui) {
@@ -75,22 +70,28 @@ fn cards(data: &Data, ui: &mut Ui) {
         .filter(|c| c.state == "Established" && !c.remote.ip().is_loopback())
         .collect();
     let apps: BTreeSet<&str> = established.iter().map(|c| c.app.as_str()).collect();
+    // A named network first, then the adapter with the most traffic, as a guess at the one in use.
+    let link = data
+        .adapters
+        .iter()
+        .filter(|a| a.connected)
+        .max_by_key(|a| (a.network.is_some(), a.received + a.sent));
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
 
     ui.columns(4, |columns| {
         stat_card(
             &mut columns[0],
-            "Total downloaded",
-            &format_bytes(received),
-            "Since Windows started",
-            None,
+            "Download speed",
+            &format_speed(down),
+            &format!("{} total since startup", format_bytes(received)),
+            Some(p.primary),
         );
         stat_card(
             &mut columns[1],
-            "Total uploaded",
-            &format_bytes(sent),
-            "Since Windows started",
-            None,
+            "Upload speed",
+            &format_speed(up),
+            &format!("{} total since startup", format_bytes(sent)),
+            Some(p.primary),
         );
         stat_card(
             &mut columns[2],
@@ -101,10 +102,13 @@ fn cards(data: &Data, ui: &mut Ui) {
         );
         stat_card(
             &mut columns[3],
-            "Current speed",
-            &format_speed(down),
-            &format!("Upload {}", format_speed(up)),
-            Some(p.primary),
+            "Network",
+            link.map_or("Offline", |a| a.network.as_deref().unwrap_or(&a.name)),
+            &link.map_or_else(
+                || "No adapter connected".to_owned(),
+                |a| format!("Adapter: {}", a.name),
+            ),
+            None,
         );
     });
 }
@@ -113,7 +117,7 @@ fn chart(data: &Data, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let upload = p.on_surface_variant;
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
-    // At least 100 Kbps, so an idle line does not fill the chart with noise.
+    // A floor of about 12 KB/s, so an idle line does not fill the chart with noise.
     let top = data
         .speeds
         .iter()
@@ -271,4 +275,15 @@ fn adapters(found: &[Adapter], ui: &mut Ui) {
         text(ui, down, mono(format_bytes(a.received)));
         text(ui, up, mono(format_bytes(a.sent)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_is_shown_in_bytes_per_second() {
+        assert_eq!(format_speed(1_572_864.0), "1.5 MB/s");
+        assert_eq!(format_speed(0.0), "0 B/s");
+    }
 }

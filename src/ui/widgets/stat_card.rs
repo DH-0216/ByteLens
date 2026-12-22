@@ -1,6 +1,6 @@
 //! Summary cards.
 
-use eframe::egui::{Color32, Frame, RichText, Stroke, Ui};
+use eframe::egui::{Color32, Frame, Label, RichText, Stroke, Ui};
 
 use crate::ui::theme;
 
@@ -10,11 +10,11 @@ pub fn stat_card(ui: &mut Ui, label: &str, value: &str, note: &str, color: Optio
         ui.set_width(ui.available_width());
         ui.label(RichText::new(label).small().color(p.on_surface_variant));
         let value = RichText::new(value).monospace().size(22.0);
-        ui.label(
-            value
-                .variation("wght", 600.0)
-                .color(color.unwrap_or(p.on_surface)),
-        );
+        let value = value
+            .variation("wght", 600.0)
+            .color(color.unwrap_or(p.on_surface));
+        // A long app name is cut off rather than making one card taller than the rest.
+        ui.add(Label::new(value).truncate());
         ui.label(RichText::new(note).small().color(p.on_surface_variant));
     });
 }

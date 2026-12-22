@@ -6,6 +6,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2,
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 
 use super::model::Adapter;
+use super::names::{guid_number, network_names};
 
 fn wide_to_string(wide: &[u16]) -> String {
     let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
@@ -24,6 +25,7 @@ pub fn adapters() -> io::Result<Vec<Adapter>> {
     let rows = unsafe {
         std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
     };
+    let names = network_names();
     let adapters = rows
         .iter()
         // Bit 0 of the flags is HardwareInterface.
@@ -34,6 +36,10 @@ pub fn adapters() -> io::Result<Vec<Adapter>> {
             name: wide_to_string(&row.Alias),
             description: wide_to_string(&row.Description),
             connected: row.OperStatus == IfOperStatusUp,
+            network: names
+                .iter()
+                .find(|(id, _)| *id == guid_number(&row.InterfaceGuid))
+                .map(|(_, name)| name.clone()),
             received: row.InOctets,
             sent: row.OutOctets,
         })
@@ -67,6 +73,7 @@ mod tests {
             name: String::new(),
             description: String::new(),
             connected: true,
+            network: None,
             received,
             sent,
         }
@@ -87,5 +94,9 @@ mod tests {
     fn reads_the_adapter_table() {
         let found = adapters().unwrap();
         assert!(found.iter().all(|a| !a.name.is_empty()));
+        // Printed with `cargo test -- --nocapture`, to check names against Windows.
+        for a in found.iter().filter(|a| a.connected) {
+            println!("{}: {:?}", a.name, a.network);
+        }
     }
 }

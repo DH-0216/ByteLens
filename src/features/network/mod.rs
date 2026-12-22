@@ -3,6 +3,7 @@
 mod adapters;
 mod connections;
 mod model;
+mod names;
 mod state;
 mod view;
 

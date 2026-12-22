@@ -1,5 +1,5 @@
 //! Saved settings (theme, default size limit, ignored folders).
-//! This file and CSV exports are the only things ByteLens ever writes.
+//! This file is the only thing ByteLens ever writes.
 
 use std::cell::RefCell;
 use std::io;
@@ -52,8 +52,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::Dark,
-            min_size: 100,
-            unit: Unit::Mb,
+            min_size: 1,
+            unit: Unit::Gb,
             ignored: Vec::new(),
             error: None,
             path: None,
@@ -120,6 +120,7 @@ impl Settings {
                 Some(("min_size", value)) => {
                     settings.min_size = value.parse().unwrap_or(settings.min_size);
                 }
+                Some(("unit", "MB")) => settings.unit = Unit::Mb,
                 Some(("unit", "GB")) => settings.unit = Unit::Gb,
                 Some(("ignore", folder)) => {
                     let _ = settings.ignore(folder);
@@ -176,6 +177,7 @@ mod tests {
         assert_eq!(read.ignored, [r"C:\a = b"]);
 
         let damaged = Settings::parse("min_size=lots\nnonsense");
-        assert_eq!((damaged.theme, damaged.min_size), (ThemeChoice::Dark, 100));
+        assert_eq!((damaged.theme, damaged.min_size), (ThemeChoice::Dark, 1));
+        assert_eq!(Settings::parse("unit=MB").unit, Unit::Mb);
     }
 }

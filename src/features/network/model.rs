@@ -8,6 +8,8 @@ pub struct Adapter {
     pub name: String,
     pub description: String,
     pub connected: bool,
+    /// The network's name in Windows, when connected to one.
+    pub network: Option<String>,
     /// Bytes since Windows started (or the adapter was reset).
     pub received: u64,
     pub sent: u64,

@@ -155,3 +155,21 @@ pub fn apply(ctx: &egui::Context) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emoji_in_names_can_be_drawn() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for family in [FontFamily::Monospace, FontFamily::Proportional] {
+                let id = FontId::new(14.0, family);
+                assert!(ui.fonts_mut(|f| f.has_glyph(&id, '\u{1F425}')));
+            }
+        });
+        output.textures_delta.clear();
+    }
+}

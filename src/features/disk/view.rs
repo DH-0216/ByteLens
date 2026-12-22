@@ -14,7 +14,7 @@ use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::stat_card::{card, stat_card};
-use crate::ui::widgets::unit_picker::unit_picker;
+use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
 /// Files this large are highlighted in the warning color.
 const HUGE: u64 = 10 << 30;
@@ -102,7 +102,6 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
     let scanning = matches!(state.status, Status::Scanning { .. });
     let mut start = false;
     let mut cancel = false;
-    let mut export = false;
 
     card(ui).inner_margin(12).show(ui, |ui| {
         ui.spacing_mut().interact_size.y = 32.0;
@@ -129,25 +128,19 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
 
                 ui.add_space(8.0);
                 let label = ui.label("Minimum size");
-                ui.add(egui::DragValue::new(&mut state.min_size).range(0..=1_000_000))
-                    .labelled_by(label.id);
+                size_input(ui, &mut state.min_size, Some(label.id));
                 unit_picker(ui, "unit", &mut state.unit);
             });
 
-            let p = theme::palette(ui.visuals().dark_mode);
-            if scanning {
-                ui.add(egui::Spinner::new());
-                cancel = ui.button("Cancel").clicked();
-            } else {
-                let text = RichText::new("Scan").color(p.background);
-                start |= ui.add(Button::new(text).fill(p.primary)).clicked();
-            }
-
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let can_export = matches!(state.status, Status::Done(_)) && !state.rows.is_empty();
-                export = ui
-                    .add_enabled(can_export, Button::new("Export to CSV"))
-                    .clicked();
+                let p = theme::palette(ui.visuals().dark_mode);
+                if scanning {
+                    cancel = ui.button("Cancel").clicked();
+                    ui.add(egui::Spinner::new());
+                } else {
+                    let text = RichText::new("Scan").color(p.background);
+                    start |= ui.add(Button::new(text).fill(p.primary)).clicked();
+                }
             });
         });
     });
@@ -157,9 +150,6 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
     }
     if start {
         state.start(ui.ctx());
-    }
-    if export {
-        state.export();
     }
 }
 
@@ -193,13 +183,11 @@ fn results(state: &mut DiskState, ui: &mut Ui) {
     } else {
         "Scan complete"
     };
-    let line = state.notice.clone().unwrap_or_else(|| {
-        format!(
-            "{outcome}: {} files checked in {}",
-            format_count(report.progress.files),
-            state.scanned.display()
-        )
-    });
+    let line = format!(
+        "{outcome}: {} files checked in {}",
+        format_count(report.progress.files),
+        state.scanned.display()
+    );
     ui.add(egui::Label::new(RichText::new(line).monospace().small()).truncate());
     if !state.settings.borrow().ignored.is_empty() {
         ui.small("Folders listed in Settings are left out of scans.");

@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
-use super::model::FileInfo;
 use super::scanner::{self, Drive, Progress, Report};
-use crate::core::format::format_count;
 use crate::core::settings::{Shared, Unit};
 use crate::core::worker::Worker;
 
@@ -47,7 +45,6 @@ pub struct DiskState {
     /// The folder and limit of the results on screen; the inputs may have changed since.
     pub scanned: PathBuf,
     pub scanned_min: u64,
-    pub notice: Option<String>,
     pub settings: Shared,
     /// The saved default last copied into the inputs.
     default_min: (u64, Unit),
@@ -76,7 +73,6 @@ impl DiskState {
             rows: Vec::new(),
             scanned: PathBuf::new(),
             scanned_min: 0,
-            notice: None,
             settings,
             default_min,
         }
@@ -106,7 +102,6 @@ impl DiskState {
         self.drives = scanner::drives();
         self.scanned = root.clone();
         self.scanned_min = min;
-        self.notice = None;
         self.rows.clear();
         let ignored = self.settings.borrow().ignored.clone();
         let ctx = ctx.clone();
@@ -178,30 +173,6 @@ impl DiskState {
         let drive = self.drives.iter().find(|d| Path::new(&d.root) == root)?;
         Some(drive.used)
     }
-
-    /// Writes the visible rows to a new file in Downloads and reports where.
-    pub fn export(&mut self) {
-        let Status::Done(report) = &self.status else {
-            return;
-        };
-        let rows: Vec<&FileInfo> = self.rows.iter().map(|&i| &report.files[i]).collect();
-        let seconds = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let Some(folder) = scanner::downloads() else {
-            self.notice = Some("Export failed: no Downloads folder found".to_owned());
-            return;
-        };
-        let path = folder.join(format!("bytelens-scan-{seconds}.csv"));
-        self.notice = Some(match scanner::export_csv(&path, &rows) {
-            Ok(()) => format!(
-                "Exported {} files to {}",
-                format_count(rows.len() as u64),
-                path.display()
-            ),
-            Err(e) => format!("Export failed: {e}"),
-        });
-    }
 }
 
 #[cfg(test)]
@@ -210,6 +181,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use super::super::model::FileInfo;
     use super::*;
     use crate::core::settings::Settings;
 

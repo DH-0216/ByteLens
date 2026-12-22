@@ -7,7 +7,7 @@ use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::Icon;
 use crate::ui::widgets::stat_card::card;
-use crate::ui::widgets::unit_picker::unit_picker;
+use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
 pub struct Settings {
     shared: Shared,
@@ -81,10 +81,7 @@ impl Feature for Settings {
                 let about = "The Disk page lists files of this size and above.";
                 row(ui, "Default minimum file size", about, |ui| {
                     save |= unit_picker(ui, "default unit", &mut settings.unit);
-                    let value = egui::DragValue::new(&mut settings.min_size).range(0..=1_000_000);
-                    let response = ui.add(value);
-                    // Once per drag, not on every step of it.
-                    save |= response.drag_stopped() || (response.changed() && !response.dragged());
+                    save |= size_input(ui, &mut settings.min_size, None);
                 });
                 ui.separator();
 
