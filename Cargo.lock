@@ -174,7 +174,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 
@@ -424,6 +424,8 @@ name = "bytelens"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2449,7 +2451,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

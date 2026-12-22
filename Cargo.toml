@@ -5,3 +5,25 @@ edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+
+# Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
+# file names with emoji do not draw as boxes.
+[dependencies.egui]
+version = "0.38.1"
+default-features = false
+features = ["monochrome_emoji_fonts"]
+
+# Already pulled in by eframe; used for Windows networking and COM.
+[dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Time",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Etw",
+    "Win32_System_Diagnostics_ToolHelp",
+]

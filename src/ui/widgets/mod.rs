@@ -1,6 +1,9 @@
 //! Reusable widgets.
 
-mod banner;
-mod data_table;
-mod size_bar;
-mod stat_card;
+pub mod banner;
+pub mod data_table;
+pub mod icon;
+pub mod search;
+pub mod size_bar;
+pub mod stat_card;
+pub mod unit_picker;

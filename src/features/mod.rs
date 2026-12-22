@@ -1,4 +1,5 @@
 //! All features.
 
-mod disk;
-mod network;
+pub mod disk;
+pub mod network;
+pub mod settings;
