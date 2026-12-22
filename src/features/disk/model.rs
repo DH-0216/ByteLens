@@ -1,0 +1,1 @@
+//! FileInfo { path, size, modified }.

@@ -1,8 +1,7 @@
 [package]
-name = "ByteLens"
+name = "bytelens"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-eframe = "0.38.1"
-egui = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }

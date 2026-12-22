@@ -1,0 +1,1 @@
+//! One shared error type.
