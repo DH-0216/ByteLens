@@ -1,6 +1,6 @@
 //! Network page state. A background thread reads Windows once a second.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,6 +10,8 @@ use eframe::egui;
 use super::adapters;
 use super::connections;
 use super::model::{Adapter, Connection};
+use super::traffic::{self, Key, Totals, Trace};
+use crate::core::admin;
 use crate::core::worker::Worker;
 
 /// Speed samples kept for the chart.
@@ -23,6 +25,38 @@ pub struct Data {
     pub speeds: VecDeque<(f64, f64)>,
     pub error: Option<String>,
     pub ready: bool,
+    /// (received, sent) since the trace started. Empty without admin rights.
+    pub app_bytes: HashMap<String, (u64, u64)>,
+    pub connection_bytes: HashMap<Key, (u64, u64)>,
+    /// Whether bytes are being counted.
+    pub counting: bool,
+}
+
+impl Data {
+    /// Moves one tick of traffic into the totals.
+    fn count(&mut self, new: Totals, names: &HashMap<u32, String>) {
+        // Closed connections keep counting toward their app, but their own entry goes.
+        let open: HashSet<Key> = self
+            .connections
+            .iter()
+            .map(|c| traffic::key(c.pid, c.local, c.remote))
+            .collect();
+        self.connection_bytes
+            .retain(|key, _| open.contains(key) || new.contains_key(key));
+        for (key, (received, sent)) in new {
+            let app = names
+                .get(&key.0)
+                .cloned()
+                .unwrap_or_else(|| format!("Process {}", key.0));
+            for total in [
+                self.app_bytes.entry(app).or_default(),
+                self.connection_bytes.entry(key).or_default(),
+            ] {
+                total.0 += received;
+                total.1 += sent;
+            }
+        }
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -38,7 +72,13 @@ pub struct NetworkState {
     pub data: Arc<Mutex<Data>>,
     pub tab: Tab,
     pub filter: String,
+    /// Apps whose connections are shown.
+    pub expanded: BTreeSet<String>,
+    /// Why bytes are not being counted, despite admin rights.
+    pub trace_error: Option<String>,
     sampler: Option<Worker<()>>,
+    /// Held here so that closing the window stops the trace session.
+    trace: Option<Trace>,
 }
 
 impl NetworkState {
@@ -47,22 +87,40 @@ impl NetworkState {
         if self.sampler.is_some() {
             return;
         }
+        if admin::is_admin() {
+            match Trace::start() {
+                Ok(trace) => self.trace = Some(trace),
+                Err(e) => self.trace_error = Some(format!("Could not count data used: {e}")),
+            }
+        }
+        let totals = self.trace.as_ref().map(Trace::totals);
         let data = self.data.clone();
         let ctx = ctx.clone();
         self.sampler = Some(Worker::spawn(
             || {},
-            move |cancel, _| sample(&data, cancel, &ctx),
+            move |cancel, _| sample(&data, totals.as_deref(), cancel, &ctx),
         ));
     }
 }
 
 /// Publishes into `data` instead of sending messages, which would pile up while unread.
-fn sample(data: &Mutex<Data>, cancel: &AtomicBool, ctx: &egui::Context) {
+fn sample(
+    data: &Mutex<Data>,
+    totals: Option<&Mutex<Totals>>,
+    cancel: &AtomicBool,
+    ctx: &egui::Context,
+) {
+    // Kept from the last tick, to name a process that has just exited.
+    let mut names: HashMap<u32, String> = HashMap::new();
     let mut previous: Option<(Instant, Vec<Adapter>)> = None;
     while !cancel.load(Ordering::Relaxed) {
         let now = Instant::now();
         let adapters = adapters::adapters();
         let connections = connections::connections();
+        let traffic = totals.map(|totals| {
+            names.extend(connections::process_names());
+            std::mem::take(&mut *totals.lock().unwrap_or_else(|e| e.into_inner()))
+        });
         {
             let mut data = data.lock().unwrap_or_else(|e| e.into_inner());
             data.error = None;
@@ -85,9 +143,31 @@ fn sample(data: &Mutex<Data>, cancel: &AtomicBool, ctx: &egui::Context) {
                 Ok(found) => data.connections = found,
                 Err(e) => data.error = Some(format!("Could not read connections: {e}")),
             }
+            if let Some(traffic) = traffic {
+                data.count(traffic, &names);
+                data.counting = true;
+            }
             data.ready = true;
         }
         ctx.request_repaint();
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn traffic_adds_up_per_app_and_closed_connections_are_dropped() {
+        let at = |port| std::net::SocketAddr::from(([10, 0, 0, 1], port));
+        let (first, second) = (traffic::key(1, at(1), at(2)), traffic::key(1, at(3), at(4)));
+        let names = HashMap::from([(1, "a.exe".to_owned())]);
+        let mut data = Data::default();
+        data.count(Totals::from([(first, (10, 1))]), &names);
+        // Neither connection is listed as open, so the first one's own entry goes.
+        data.count(Totals::from([(second, (5, 2))]), &names);
+        assert_eq!(data.app_bytes["a.exe"], (15, 3));
+        assert_eq!(data.connection_bytes, HashMap::from([(second, (5, 2))]));
     }
 }

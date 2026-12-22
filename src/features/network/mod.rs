@@ -5,6 +5,7 @@ mod connections;
 mod model;
 mod names;
 mod state;
+mod traffic;
 mod view;
 
 use eframe::egui;

@@ -9,7 +9,7 @@ See which app is using data, without scrolling past one row per connection.
   An expanded row shows that connection's bytes.
 
 ## Not in scope
-- Usage from before ByteLens started, or saved between runs (the History tab stays disabled).
+- Usage from before ByteLens started, or saved between runs (the empty History tab is removed).
 
 ## Approaches
 1. **Event tracing (ETW), picked.** Counts TCP and UDP per process and per connection. Needs
@@ -34,8 +34,8 @@ See which app is using data, without scrolling past one row per connection.
 - Without admin, grouping works, the new columns show "—", and a "Restart as admin" button
   is shown. The elevated copy opens on the Network page.
 - If the trace cannot start, the page shows the error and the columns show "—".
-- The sidebar's "Read-only · Local" note stays true: nothing is sent or changed on the system
-  apart from the temporary trace session.
+- Nothing is sent or changed on the system apart from the temporary trace session. The
+  sidebar's "Read-only · Local" note is removed.
 
 ## Left to the builder
 Column widths, and how the event fields are decoded (verified by a test that sends a known

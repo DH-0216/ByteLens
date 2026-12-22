@@ -78,7 +78,7 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
 }
 
 fn restart(ui: &Ui, folder: &std::path::Path) {
-    if admin::restart_as_admin(folder) {
+    if admin::restart_as_admin(folder.as_os_str()) {
         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
 }

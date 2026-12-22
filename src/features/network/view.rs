@@ -1,14 +1,20 @@
 //! egui drawing for the network page.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use eframe::egui::{self, Color32, Label, RichText, ScrollArea, Sense, Shape, Stroke, Ui, pos2};
+use eframe::egui::{
+    self, Button, Color32, Label, RichText, ScrollArea, Sense, Shape, Stroke, Ui, ViewportCommand,
+    WidgetInfo, pos2,
+};
 
 use super::model::{Adapter, Connection};
 use super::state::{Data, HISTORY, NetworkState, Tab};
+use super::traffic;
+use crate::core::admin;
 use crate::core::format::{format_bytes, format_count};
 use crate::ui::theme;
 use crate::ui::widgets::data_table::cell;
+use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::stat_card::{card, stat_card};
 
 const ROW: f32 = 32.0;
@@ -39,9 +45,20 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         ui.selectable_value(&mut state.tab, Tab::Connections, "Connections");
         ui.selectable_value(&mut state.tab, Tab::ByApp, "By app");
         ui.selectable_value(&mut state.tab, Tab::Adapters, "Adapters");
-        ui.add_enabled(false, egui::Button::new("History").frame(false))
-            .on_disabled_hover_text("Data used per app over time is not built yet");
     });
+
+    if let Some(error) = &state.trace_error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    } else if !data.counting && !admin::is_admin() && state.tab != Tab::Adapters {
+        ui.horizontal(|ui| {
+            if ui.button("Restart as admin").clicked()
+                && admin::restart_as_admin(admin::NETWORK_ARGUMENT.as_ref())
+            {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            }
+            ui.label("to see how much data each app uses.");
+        });
+    }
 
     let needle = state.filter.to_lowercase();
     let matching: Vec<&Connection> = data
@@ -54,8 +71,8 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         })
         .collect();
     card(ui).inner_margin(12).show(ui, |ui| match state.tab {
-        Tab::Connections => connections(&matching, ui),
-        Tab::ByApp => by_app(&matching, ui),
+        Tab::Connections => connections(&data, &matching, &mut state.expanded, ui),
+        Tab::ByApp => by_app(&data, &matching, &needle, ui),
         Tab::Adapters => adapters(&data.adapters, ui),
     });
 }
@@ -203,44 +220,145 @@ fn rows(ui: &mut Ui, count: usize, mut row: impl FnMut(&mut Ui, usize)) {
         });
 }
 
-fn connections(found: &[&Connection], ui: &mut Ui) {
-    let [app, remote, local, status] = header(
+/// The Download and Upload cells. A dash when bytes are not counted.
+fn usage(ui: &mut Ui, widths: [f32; 2], counting: bool, bytes: Option<&(u64, u64)>) {
+    let (received, sent) = bytes.copied().unwrap_or_default();
+    for (width, bytes) in widths.into_iter().zip([received, sent]) {
+        let value = if counting {
+            format_bytes(bytes)
+        } else {
+            "\u{2014}".to_owned()
+        };
+        text(ui, width, mono(value));
+    }
+}
+
+/// One line of the Connections table.
+enum Row<'a> {
+    App(&'a str, usize, bool),
+    Connection(&'a Connection),
+}
+
+/// One row per app, by name so rows hold still, each followed by its connections if expanded.
+fn grouped<'a>(found: &[&'a Connection], expanded: &BTreeSet<String>) -> Vec<Row<'a>> {
+    let mut apps: BTreeMap<(String, &str), Vec<&Connection>> = BTreeMap::new();
+    for &c in found {
+        let key = (c.app.to_lowercase(), c.app.as_str());
+        apps.entry(key).or_default().push(c);
+    }
+    let mut rows = Vec::new();
+    for ((_, app), connections) in apps {
+        let open = expanded.contains(app);
+        rows.push(Row::App(app, connections.len(), open));
+        if open {
+            rows.extend(connections.into_iter().map(Row::Connection));
+        }
+    }
+    rows
+}
+
+/// The app name with its arrow. The whole of it opens and closes the group.
+fn toggle(ui: &mut Ui, app: &str, open: bool) -> bool {
+    // Left padding leaves room for the arrow painted over the button.
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = 22.0;
+            ui.add(Button::new(app).frame_when_inactive(false).truncate())
+        })
+        .inner;
+    let color = ui.style().interact(&response).text_color();
+    let arrow = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let center = pos2(response.rect.left() + 8.0, response.rect.center().y);
+    icon::paint(ui.painter(), center, 12.0, arrow, color);
+    let state = if open { "expanded" } else { "collapsed" };
+    response
+        .widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("{app}, {state}")));
+    response.clicked()
+}
+
+fn connections(data: &Data, found: &[&Connection], expanded: &mut BTreeSet<String>, ui: &mut Ui) {
+    let [app, remote, local, status, down, up] = header(
         ui,
         [
-            ("Application", 0.26),
-            ("Connected to", 0.34),
-            ("Local address", 0.24),
-            ("State", 0.16),
+            ("Application", 0.22),
+            ("Connected to", 0.27),
+            ("Local address", 0.21),
+            ("State", 0.12),
+            ("Download", 0.09),
+            ("Upload", 0.09),
         ],
     );
-    rows(ui, found.len(), |ui, i| {
-        let c = found[i];
-        cell(ui, app, ROW, |ui| {
-            ui.add(Label::new(&c.app).truncate())
-                .on_hover_text(format!("Process id {}", c.pid));
-        });
-        text(ui, remote, mono(c.remote));
-        text(ui, local, mono(c.local));
-        text(ui, status, RichText::new(c.state).small());
+    let lines = grouped(found, expanded);
+    rows(ui, lines.len(), |ui, i| match lines[i] {
+        Row::App(name, count, open) => {
+            cell(ui, app, ROW, |ui| {
+                if toggle(ui, name, open) && !expanded.remove(name) {
+                    expanded.insert(name.to_owned());
+                }
+            });
+            let noun = if count == 1 {
+                "connection"
+            } else {
+                "connections"
+            };
+            text(ui, remote, RichText::new(format!("{count} {noun}")).small());
+            text(ui, local, "");
+            text(ui, status, "");
+            usage(ui, [down, up], data.counting, data.app_bytes.get(name));
+        }
+        Row::Connection(c) => {
+            cell(ui, app, ROW, |ui| {
+                ui.add_space(22.0);
+                ui.add(Label::new(RichText::new(format!("Process {}", c.pid)).small()).truncate());
+            });
+            text(ui, remote, mono(c.remote));
+            text(ui, local, mono(c.local));
+            text(ui, status, RichText::new(c.state).small());
+            let key = traffic::key(c.pid, c.local, c.remote);
+            usage(
+                ui,
+                [down, up],
+                data.counting,
+                data.connection_bytes.get(&key),
+            );
+        }
     });
 }
 
-fn by_app(found: &[&Connection], ui: &mut Ui) {
+fn by_app(data: &Data, found: &[&Connection], needle: &str, ui: &mut Ui) {
     let mut apps: HashMap<&str, (usize, BTreeSet<std::net::IpAddr>)> = HashMap::new();
     for c in found {
         let entry = apps.entry(&c.app).or_default();
         entry.0 += 1;
         entry.1.insert(c.remote.ip());
     }
+    // Apps that used data but have no connection open now.
+    for name in data.app_bytes.keys() {
+        if name.to_lowercase().contains(needle) {
+            apps.entry(name).or_default();
+        }
+    }
+    let total = |name: &str| data.app_bytes.get(name).map_or(0, |&(d, u)| d + u);
     let mut apps: Vec<_> = apps.into_iter().collect();
-    apps.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+    apps.sort_by(|a, b| {
+        total(b.0)
+            .cmp(&total(a.0))
+            .then(b.1.0.cmp(&a.1.0))
+            .then(a.0.cmp(b.0))
+    });
 
-    let [app, count, hosts] = header(
+    let [app, count, hosts, down, up] = header(
         ui,
         [
-            ("Application", 0.4),
-            ("Connections", 0.2),
-            ("Different addresses", 0.4),
+            ("Application", 0.34),
+            ("Connections", 0.14),
+            ("Different addresses", 0.22),
+            ("Download", 0.15),
+            ("Upload", 0.15),
         ],
     );
     rows(ui, apps.len(), |ui, i| {
@@ -248,6 +366,7 @@ fn by_app(found: &[&Connection], ui: &mut Ui) {
         text(ui, app, *name);
         text(ui, count, mono(connections));
         text(ui, hosts, mono(addresses.len()));
+        usage(ui, [down, up], data.counting, data.app_bytes.get(*name));
     });
 }
 
@@ -285,5 +404,34 @@ mod tests {
     fn speed_is_shown_in_bytes_per_second() {
         assert_eq!(format_speed(1_572_864.0), "1.5 MB/s");
         assert_eq!(format_speed(0.0), "0 B/s");
+    }
+
+    #[test]
+    fn connections_group_under_one_row_per_app() {
+        let connection = |app: &str| Connection {
+            pid: 1,
+            app: app.to_owned(),
+            local: ([10, 0, 0, 1], 1).into(),
+            remote: ([1, 1, 1, 1], 443).into(),
+            state: "Established",
+        };
+        let all = [
+            connection("b.exe"),
+            connection("A.exe"),
+            connection("b.exe"),
+        ];
+        let found: Vec<&Connection> = all.iter().collect();
+        let shape = |expanded: &BTreeSet<String>| -> Vec<String> {
+            grouped(&found, expanded)
+                .iter()
+                .map(|row| match row {
+                    Row::App(name, count, _) => format!("{name} {count}"),
+                    Row::Connection(c) => format!("- {}", c.app),
+                })
+                .collect()
+        };
+        assert_eq!(shape(&BTreeSet::new()), ["A.exe 1", "b.exe 2"]);
+        let open = BTreeSet::from(["b.exe".to_owned()]);
+        assert_eq!(shape(&open), ["A.exe 1", "b.exe 2", "- b.exe", "- b.exe"]);
     }
 }
