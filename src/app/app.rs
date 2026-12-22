@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense, WidgetInfo};
 
 use super::registry;
-use crate::core::admin::NETWORK_ARGUMENT;
 use crate::core::settings::{Settings, Shared, ThemeChoice};
 use crate::feature::Feature;
 use crate::ui::theme;
@@ -20,15 +19,13 @@ impl MyApp {
         theme::apply(ctx);
         let settings = Shared::new(Settings::load().into());
         theme::choose(ctx, settings.borrow().theme);
-        let features = registry::features(&settings);
-        let network = std::env::args().any(|a| a == NETWORK_ARGUMENT);
-        let active = features
-            .iter()
-            .position(|f| network && f.name() == "Network")
-            .unwrap_or(0);
+        let mut features = registry::features(&settings);
+        for feature in &mut features {
+            feature.start(ctx);
+        }
         Self {
             features,
-            active,
+            active: 0,
             settings,
         }
     }

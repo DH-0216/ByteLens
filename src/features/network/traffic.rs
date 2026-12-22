@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::System::Diagnostics::Etw::{
@@ -149,6 +150,8 @@ fn check(status: u32) -> io::Result<()> {
 /// A running trace session. Dropping it stops the session, which outlives the process otherwise.
 pub struct Trace {
     totals: Arc<Mutex<Totals>>,
+    /// Set when the session ends while this is still alive.
+    lost: Arc<AtomicBool>,
 }
 
 impl Trace {
@@ -162,6 +165,7 @@ impl Trace {
         // From here on, an early return drops `trace` and so stops the session.
         let trace = Self {
             totals: Arc::default(),
+            lost: Arc::default(),
         };
         // SAFETY: the session is running and the provider id is valid. Level 4 is
         // "information", and a keyword of 0 means every event.
@@ -190,7 +194,7 @@ impl Trace {
         if consumer.Value == u64::MAX {
             return Err(io::Error::last_os_error());
         }
-        let totals = trace.totals.clone();
+        let (totals, lost) = (trace.totals.clone(), trace.lost.clone());
         std::thread::spawn(move || {
             let consumer: PROCESSTRACE_HANDLE = consumer;
             // SAFETY: blocks until the session stops. `totals` outlives every callback.
@@ -198,9 +202,16 @@ impl Trace {
                 ProcessTrace(&consumer, 1, std::ptr::null(), std::ptr::null());
                 CloseTrace(consumer);
             }
+            lost.store(true, Ordering::Relaxed);
             drop(totals);
         });
         Ok(trace)
+    }
+
+    /// True once something else has stopped the session, such as a second ByteLens window
+    /// taking over its name.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
     }
 
     /// The counters, emptied by whoever reads them.
@@ -211,7 +222,10 @@ impl Trace {
 
 impl Drop for Trace {
     fn drop(&mut self) {
-        stop_session();
+        // A lost session's name may now belong to another window.
+        if !self.lost() {
+            stop_session();
+        }
     }
 }
 

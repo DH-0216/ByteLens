@@ -1,12 +1,9 @@
 //! egui drawing for the disk page.
 
-use eframe::egui::{
-    self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui, ViewportCommand,
-};
+use eframe::egui::{self, Align, Button, Layout, RichText, ScrollArea, TextEdit, Ui};
 
 use super::scanner::{self, Progress, Report};
 use super::state::{DiskState, Sort, Status};
-use crate::core::admin;
 use crate::core::format::{format_bytes, format_count, format_file_time};
 use crate::ui::theme;
 use crate::ui::widgets::banner::banner;
@@ -29,21 +26,15 @@ pub fn filter(state: &mut DiskState, ui: &mut Ui) {
 pub fn page(state: &mut DiskState, ui: &mut Ui) {
     state.sync_defaults();
     state.poll();
-    let is_admin = admin::is_admin();
 
     if let Status::Done(report) = &state.status
         && report.progress.skipped > 0
     {
-        let mut text = format!(
+        let text = format!(
             "{} folders or files could not be read, so totals are incomplete.",
             format_count(report.progress.skipped)
         );
-        if !is_admin {
-            text.push_str(" Run as administrator to scan more.");
-        }
-        if banner(ui, &text, (!is_admin).then_some("Restart as admin")) {
-            restart(ui, &state.scanned);
-        }
+        banner(ui, &text);
         ui.add_space(8.0);
     }
 
@@ -59,27 +50,8 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
         ),
         Status::Scanning { progress, .. } => scanning(state, progress, ui),
         Status::Done(_) => results(state, ui),
-        Status::Denied if !is_admin => {
-            message(
-                ui,
-                "Administrator permission needed",
-                "Windows does not let a standard account read this folder. Restart ByteLens \
-                 as administrator to inspect it. Every scan stays read-only.",
-            );
-            ui.vertical_centered(|ui| {
-                if ui.button("Restart as admin").clicked() {
-                    restart(ui, &state.scanned);
-                }
-            });
-        }
         Status::Denied => message(ui, "Access denied", "Windows refused to list this folder."),
         Status::Failed(error) => message(ui, "Could not scan that folder", error),
-    }
-}
-
-fn restart(ui: &Ui, folder: &std::path::Path) {
-    if admin::restart_as_admin(folder.as_os_str()) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
 }
 
