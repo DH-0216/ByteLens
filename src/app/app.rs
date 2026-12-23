@@ -2,9 +2,9 @@
 
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense};
 
-use super::{registry, tray};
+use super::{registry, tray, update_window};
 use crate::core::settings::{Settings, Shared};
-use crate::core::{instance, shell, startup};
+use crate::core::{instance, shell, startup, update};
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::{self, Icon};
@@ -13,6 +13,7 @@ pub struct MyApp {
     features: Vec<Box<dyn Feature>>,
     active: usize,
     settings: Shared,
+    updater: update::Shared,
     tray: Option<tray_icon::TrayIcon>,
     /// Hide the window once it has opened: Windows started ByteLens, not the user.
     start_hidden: bool,
@@ -23,7 +24,9 @@ impl MyApp {
         theme::apply(ctx);
         let settings = Shared::new(Settings::load().into());
         theme::choose(ctx, settings.borrow().theme);
-        let mut features = registry::features(&settings);
+        let updater = update::Shared::default();
+        updater.borrow_mut().check(ctx);
+        let mut features = registry::features(&settings, &updater);
         for feature in &mut features {
             feature.start(ctx);
         }
@@ -34,6 +37,7 @@ impl MyApp {
             features,
             active: 0,
             settings,
+            updater,
             tray: None,
             start_hidden,
         }
@@ -90,6 +94,7 @@ impl MyApp {
 impl eframe::App for MyApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_tray(ctx);
+        self.updater.borrow_mut().poll();
         let closing = ctx.input(|i| i.viewport().close_requested()) && !tray::quitting();
         // Without the icon there would be no way back to a hidden window.
         if self.tray.is_some() && (closing || self.start_hidden) {
@@ -172,6 +177,7 @@ impl eframe::App for MyApp {
             .show(ui, |ui| self.features[self.active].ui(ui));
 
         github_button(ui);
+        update_window::show(ui.ctx(), &mut self.updater.borrow_mut());
     }
 }
 

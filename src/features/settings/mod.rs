@@ -4,6 +4,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use crate::core::settings::{Shared, ThemeChoice};
 use crate::core::startup;
+use crate::core::update::{self, Status};
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::Icon;
@@ -13,6 +14,7 @@ use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
 pub struct Settings {
     shared: Shared,
+    updater: update::Shared,
     new_folder: String,
     rejected: Option<&'static str>,
     startup: bool,
@@ -20,9 +22,10 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn new(shared: Shared) -> Self {
+    pub fn new(shared: Shared, updater: update::Shared) -> Self {
         Self {
             shared,
+            updater,
             new_folder: String::new(),
             rejected: None,
             startup: startup::is_on(),
@@ -180,6 +183,36 @@ impl Feature for Settings {
                     settings.ignored.remove(index);
                     save = true;
                 }
+            });
+
+            section(ui, "Updates", |ui| {
+                let mut updater = self.updater.borrow_mut();
+                let about = match &updater.status {
+                    Status::Checking => "Looking for a new version.".into(),
+                    Status::UpToDate => "You have the latest version.".into(),
+                    Status::Available => format!("Version {} is available.", updater.version()),
+                    Status::Downloading(_) => {
+                        format!("Downloading version {}.", updater.version())
+                    }
+                    Status::Ready(_) => {
+                        format!("Version {} is ready to install.", updater.version())
+                    }
+                    Status::Failed(error) => error.clone(),
+                };
+                let title = concat!("ByteLens ", env!("CARGO_PKG_VERSION"));
+                row(ui, title, &about, |ui| {
+                    if updater.release.is_some() {
+                        if ui.button("View update").clicked() {
+                            updater.open = true;
+                        }
+                    } else {
+                        let idle = !matches!(updater.status, Status::Checking);
+                        let button = egui::Button::new("Check for updates");
+                        if ui.add_enabled(idle, button).clicked() {
+                            updater.check(ui.ctx());
+                        }
+                    }
+                });
             });
 
             if save {

@@ -10,11 +10,17 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
-/// Set by Quit in the tray menu. Closing the window then ends the app instead of hiding it.
+/// Set by `quit`. Closing the window then ends the app instead of hiding it.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 pub fn quitting() -> bool {
     QUITTING.load(Ordering::Relaxed)
+}
+
+/// Ends the app, even while closing the window would only hide it.
+pub fn quit(ctx: &Context) {
+    QUITTING.store(true, Ordering::Relaxed);
+    ctx.send_viewport_cmd(ViewportCommand::Close);
 }
 
 pub fn show_window(ctx: &Context) {
@@ -40,8 +46,7 @@ pub fn icon(ctx: &Context) -> Result<TrayIcon, Box<dyn std::error::Error>> {
     let handler = ctx.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if event.id() == QUIT {
-            QUITTING.store(true, Ordering::Relaxed);
-            handler.send_viewport_cmd(ViewportCommand::Close);
+            quit(&handler);
         } else {
             show_window(&handler);
         }

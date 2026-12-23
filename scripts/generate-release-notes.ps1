@@ -23,7 +23,7 @@ if ($changes) { $changes } else { 'Internal changes only.'; '' }
 @'
 ## Install
 
-Download the `-setup.exe` file below and run it. The installer is not signed, so Windows may show a SmartScreen warning.
+Download `ByteLens-setup.exe` below and run it. The installer is not signed, so Windows may show a SmartScreen warning.
 
 ByteLens asks for administrator rights when it starts. It still runs if you decline, but cannot show the data each app is using right now or scan protected folders.
 '@
