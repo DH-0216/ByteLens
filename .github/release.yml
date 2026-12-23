@@ -1,0 +1,12 @@
+# Groups pull requests by label for GitHub's "Generate release notes" button.
+# Releases made by workflows/release.yml use scripts/generate-release-notes.ps1 instead.
+changelog:
+  categories:
+    - title: "🚀 What's New"
+      labels: [enhancement]
+    - title: "🐛 Bug Fixes"
+      labels: [bug]
+    - title: "📚 Documentation"
+      labels: [documentation]
+    - title: Other Changes
+      labels: ["*"]
