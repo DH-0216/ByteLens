@@ -125,7 +125,7 @@ impl eframe::App for MyApp {
                         left: 24,
                         right: 24,
                         top: 24,
-                        bottom: 40,
+                        bottom: 52,
                     }),
             )
             .show(ui, |ui| self.features[self.active].ui(ui));
@@ -148,10 +148,10 @@ fn about_button(ui: &mut egui::Ui) {
             );
             ui.small(concat!("Version ", env!("CARGO_PKG_VERSION")));
             ui.label(env!("CARGO_PKG_DESCRIPTION"));
-            ui.label("Read-only: it never deletes, moves or changes your files.");
+            ui.label("It never deletes, moves or changes your files.");
             ui.separator();
-            ui.small("Published by DH-0216");
-            if ui.link("View on GitHub").clicked() {
+            ui.small("Developed by DH-0216");
+            if ui.link(RichText::new("View on GitHub").small()).clicked() {
                 shell::open_url(env!("CARGO_PKG_REPOSITORY"));
             }
         });
