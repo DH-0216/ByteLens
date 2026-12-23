@@ -33,6 +33,11 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
     state.sync_defaults();
     state.poll();
 
+    if state.show_drives {
+        drives(state, ui);
+        return;
+    }
+
     if let Status::Done(report) = &state.status
         && report.progress.skipped > 0
     {
@@ -48,25 +53,44 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
     ui.add_space(8.0);
 
     match &state.status {
-        Status::Empty => drives(state, ui),
+        Status::Empty => message(
+            ui,
+            "Find your largest files",
+            "Choose a drive or folder and a minimum size, then press Scan.",
+        ),
         Status::Scanning { progress, .. } => scanning(state, progress, ui),
-        Status::Done(_) if state.show_drives => drives(state, ui),
         Status::Done(_) => results(state, ui),
         Status::Denied => message(ui, "Access denied", "Windows refused to list this folder."),
         Status::Failed(error) => message(ui, "Could not scan that folder", error),
     }
 }
 
-/// Every drive with its space, health and speed. Shown before the first scan, and on request.
+/// Every drive with its space, health and speed. The first view of the page.
 fn drives(state: &mut DiskState, ui: &mut Ui) {
     state.poll_drives(ui.ctx());
     let p = theme::palette(ui.visuals().dark_mode);
     let (mut scan, mut test, mut cancel) = (None, None, false);
     ScrollArea::vertical().show(ui, |ui| {
-        ui.add_space(8.0);
+        card(ui).show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    let title = RichText::new("Scan large files").size(18.0);
+                    ui.label(title.variation("wght", 600.0).color(p.on_surface));
+                    ui.label("Find the largest files on a drive or in a folder.");
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let text = RichText::new("Open").color(p.background);
+                    if ui.add(Button::new(text).fill(p.primary)).clicked() {
+                        state.show_drives = false;
+                    }
+                });
+            });
+        });
+        ui.add_space(16.0);
         let title = RichText::new("Your drives").size(18.0);
         ui.label(title.variation("wght", 600.0).color(p.on_surface));
-        ui.label("Scan a drive to find its largest files, or type a folder path above.");
+        ui.label("Check drive health, test speed, or scan a whole drive.");
         ui.add_space(8.0);
         for drive in &state.drives {
             let health = state.health.as_ref();
@@ -282,18 +306,9 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                 } else {
                     let text = RichText::new("Scan").color(p.background);
                     start |= ui.add(Button::new(text).fill(p.primary)).clicked();
-                    if matches!(state.status, Status::Done(_)) {
-                        let text = if state.show_drives {
-                            "Back to results"
-                        } else {
-                            "Drive health"
-                        };
-                        if ui.button(text).clicked() {
-                            state.show_drives = !state.show_drives;
-                            if state.show_drives {
-                                state.read_health(ui.ctx());
-                            }
-                        }
+                    if ui.button("Back to drives").clicked() {
+                        state.show_drives = true;
+                        state.read_health(ui.ctx());
                     }
                 }
             });

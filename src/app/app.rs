@@ -2,9 +2,9 @@
 
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense};
 
-use super::registry;
+use super::{registry, tray};
 use crate::core::settings::{Settings, Shared};
-use crate::core::shell;
+use crate::core::{instance, shell, startup};
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::{self, Icon};
@@ -12,6 +12,10 @@ use crate::ui::widgets::icon::{self, Icon};
 pub struct MyApp {
     features: Vec<Box<dyn Feature>>,
     active: usize,
+    settings: Shared,
+    tray: Option<tray_icon::TrayIcon>,
+    /// Hide the window once it has opened: Windows started ByteLens, not the user.
+    start_hidden: bool,
 }
 
 impl MyApp {
@@ -23,9 +27,33 @@ impl MyApp {
         for feature in &mut features {
             feature.start(ctx);
         }
+        let shown = ctx.clone();
+        instance::listen(move || tray::show_window(&shown));
+        let start_hidden = startup::requested() && settings.borrow().tray;
         Self {
             features,
             active: 0,
+            settings,
+            tray: None,
+            start_hidden,
+        }
+    }
+
+    /// Adds or removes the tray icon when the setting changes.
+    fn sync_tray(&mut self, ctx: &egui::Context) {
+        let mut settings = self.settings.borrow_mut();
+        if settings.tray == self.tray.is_some() {
+            return;
+        }
+        self.tray = None;
+        if settings.tray {
+            match tray::icon(ctx) {
+                Ok(icon) => self.tray = Some(icon),
+                Err(e) => {
+                    settings.tray = false;
+                    settings.error = Some(format!("Could not add the tray icon: {e}"));
+                }
+            }
         }
     }
 
@@ -60,6 +88,19 @@ impl MyApp {
 }
 
 impl eframe::App for MyApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_tray(ctx);
+        let closing = ctx.input(|i| i.viewport().close_requested()) && !tray::quitting();
+        // Without the icon there would be no way back to a hidden window.
+        if self.tray.is_some() && (closing || self.start_hidden) {
+            if closing {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        self.start_hidden = false;
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let p = theme::palette(ui.visuals().dark_mode);
         let last = self.features.len() - 1;

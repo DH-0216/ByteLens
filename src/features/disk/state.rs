@@ -10,6 +10,7 @@ use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{self, Speeds};
 use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
+use crate::core::startup;
 use crate::core::worker::Worker;
 
 pub enum Message {
@@ -55,7 +56,7 @@ pub struct DiskState {
     pub scanned: PathBuf,
     pub scanned_min: u64,
     pub settings: Shared,
-    /// Show the drives in place of the results.
+    /// Show the drives in place of the large file scan.
     pub show_drives: bool,
     /// By drive letter. None until first read.
     pub health: Option<HashMap<char, Health>>,
@@ -76,8 +77,9 @@ impl DiskState {
             (saved.min_size, saved.unit)
         };
         // A folder given on the command line.
-        let target = std::env::args().nth(1);
+        let target = std::env::args().nth(1).filter(|a| a != startup::FLAG);
         Self {
+            show_drives: target.is_none(),
             target: target
                 .or_else(|| drives.first().map(|d| d.root.clone()))
                 .unwrap_or_default(),
@@ -92,7 +94,6 @@ impl DiskState {
             scanned: PathBuf::new(),
             scanned_min: 0,
             settings,
-            show_drives: false,
             health: None,
             health_reader: None,
             testing: None,

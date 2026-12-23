@@ -1,5 +1,4 @@
-//! Saved settings (theme, default size limit, ignored folders).
-//! This file is the only thing ByteLens ever writes.
+//! Saved settings (theme, tray, default size limit, ignored folders).
 
 use std::cell::RefCell;
 use std::io;
@@ -39,6 +38,8 @@ impl Unit {
 
 pub struct Settings {
     pub theme: ThemeChoice,
+    /// Closing the window hides it in the system tray instead of quitting.
+    pub tray: bool,
     pub min_size: u64,
     pub unit: Unit,
     pub ignored: Vec<String>,
@@ -52,6 +53,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::Dark,
+            tray: false,
             min_size: 1,
             unit: Unit::Gb,
             ignored: Vec::new(),
@@ -117,6 +119,7 @@ impl Settings {
             match line.split_once('=') {
                 Some(("theme", "light")) => settings.theme = ThemeChoice::Light,
                 Some(("theme", "system")) => settings.theme = ThemeChoice::System,
+                Some(("tray", "on")) => settings.tray = true,
                 Some(("min_size", value)) => {
                     settings.min_size = value.parse().unwrap_or(settings.min_size);
                 }
@@ -138,7 +141,8 @@ impl Settings {
             ThemeChoice::System => "system",
         };
         let mut text = format!(
-            "theme={theme}\nmin_size={}\nunit={}\n",
+            "theme={theme}\ntray={}\nmin_size={}\nunit={}\n",
+            if self.tray { "on" } else { "off" },
             self.min_size,
             self.unit.label()
         );
@@ -157,6 +161,7 @@ mod tests {
     fn saved_text_reads_back_and_damage_falls_back() {
         let mut settings = Settings {
             theme: ThemeChoice::Light,
+            tray: true,
             min_size: 2,
             unit: Unit::Gb,
             ..Settings::default()
@@ -171,8 +176,8 @@ mod tests {
 
         let read = Settings::parse(&settings.serialize());
         assert_eq!(
-            (read.theme, read.min_size, read.unit),
-            (ThemeChoice::Light, 2, Unit::Gb)
+            (read.theme, read.tray, read.min_size, read.unit),
+            (ThemeChoice::Light, true, 2, Unit::Gb)
         );
         assert_eq!(read.ignored, [r"C:\a = b"]);
 

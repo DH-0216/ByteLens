@@ -664,6 +664,9 @@ Section Uninstall
 
   DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
 
+  ; Remove the "Start with Windows" entry
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+
   ; Delete app data
   {{#if appdata_paths}}
   ${If} $DeleteAppDataCheckboxState == 1
