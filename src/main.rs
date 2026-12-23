@@ -8,16 +8,21 @@ mod features;
 mod ui;
 
 fn main() -> eframe::Result<()> {
+    // The elevated copy starts in another folder, so a relative path must be made whole.
+    let argument = std::env::args_os().nth(1).map(|a| {
+        if a == core::startup::FLAG {
+            return a;
+        }
+        std::path::absolute(&a).map_or(a, Into::into)
+    });
     // Counting data and reading protected folders need admin rights, so ask on every launch.
     // If the Windows prompt is declined, carry on without them.
-    if !core::admin::is_admin() {
-        // The elevated copy starts in another folder, so a relative path must be made whole.
-        let folder = std::env::args_os()
-            .nth(1)
-            .map(|a| std::path::absolute(&a).map_or(a, Into::into));
-        if core::admin::restart_as_admin(folder.as_deref()) {
-            return Ok(());
-        }
+    if !core::admin::is_admin() && core::admin::restart_as_admin(argument.as_deref()) {
+        return Ok(());
+    }
+    // A folder to scan gets a window of its own.
+    if (argument.is_none() || core::startup::requested()) && core::instance::show_running() {
+        return Ok(());
     }
 
     let options = eframe::NativeOptions {

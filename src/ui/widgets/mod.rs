@@ -6,4 +6,5 @@ pub mod icon;
 pub mod search;
 pub mod size_bar;
 pub mod stat_card;
+pub mod switch;
 pub mod unit_picker;

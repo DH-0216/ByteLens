@@ -63,8 +63,8 @@ impl Data {
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum Tab {
     #[default]
-    Connections,
     ByApp,
+    Connections,
     Adapters,
     History,
 }

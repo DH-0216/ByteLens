@@ -4,7 +4,9 @@ use eframe::egui::{
     self, Align, Atoms, Button, Layout, RichText, ScrollArea, TextEdit, Ui, WidgetInfo,
 };
 
+use super::health::{self, Health};
 use super::scanner::{self, Progress, Report};
+use super::speed::{Speeds, TESTS};
 use super::state::{DiskState, Sort, Status};
 use crate::core::format::{format_bytes, format_count, format_file_time};
 use crate::core::shell;
@@ -31,6 +33,11 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
     state.sync_defaults();
     state.poll();
 
+    if state.show_drives {
+        drives(state, ui);
+        return;
+    }
+
     if let Status::Done(report) = &state.status
         && report.progress.skipped > 0
     {
@@ -48,15 +55,198 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
     match &state.status {
         Status::Empty => message(
             ui,
-            "Choose a folder to start",
-            "Pick a drive above or type a folder path to see where your disk space goes. \
-             ByteLens is read-only and never modifies or deletes files.",
+            "Find your largest files",
+            "Choose a drive or folder and a minimum size, then press Scan.",
         ),
         Status::Scanning { progress, .. } => scanning(state, progress, ui),
         Status::Done(_) => results(state, ui),
         Status::Denied => message(ui, "Access denied", "Windows refused to list this folder."),
         Status::Failed(error) => message(ui, "Could not scan that folder", error),
     }
+}
+
+/// Every drive with its space, health and speed. The first view of the page.
+fn drives(state: &mut DiskState, ui: &mut Ui) {
+    state.poll_drives(ui.ctx());
+    let p = theme::palette(ui.visuals().dark_mode);
+    let (mut scan, mut test, mut cancel) = (None, None, false);
+    ScrollArea::vertical().show(ui, |ui| {
+        card(ui).show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    let title = RichText::new("Scan large files").size(18.0);
+                    ui.label(title.variation("wght", 600.0).color(p.on_surface));
+                    ui.label("Find the largest files on a drive or in a folder.");
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let text = RichText::new("Open").color(p.background);
+                    if ui.add(Button::new(text).fill(p.primary)).clicked() {
+                        state.show_drives = false;
+                    }
+                });
+            });
+        });
+        ui.add_space(16.0);
+        let title = RichText::new("Your drives").size(18.0);
+        ui.label(title.variation("wght", 600.0).color(p.on_surface));
+        ui.label("Check drive health, test speed, or scan a whole drive.");
+        ui.add_space(8.0);
+        for drive in &state.drives {
+            let health = state.health.as_ref();
+            let disk = health.and_then(|h| h.get(&drive.root.chars().next()?));
+            card(ui).show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 32.0;
+                ui.horizontal(|ui| {
+                    ui.label(&drive.root);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(format!("Scan {}", drive.root)).clicked() {
+                            scan = Some(drive.root.clone());
+                        }
+                        match &state.testing {
+                            Some((root, _)) if *root == drive.root => {
+                                cancel = ui.button("Cancel test").clicked();
+                                ui.add(egui::Spinner::new().size(18.0));
+                            }
+                            other => {
+                                let button = Button::new("Test speed");
+                                let response = ui.add_enabled(other.is_none(), button);
+                                let note = "Takes up to a minute. Writes up to 9 GB in total to \
+                                            a temporary 1 GB file, then deletes it.";
+                                if response.on_hover_text(note).clicked() {
+                                    test = Some(drive.root.clone());
+                                }
+                            }
+                        }
+                        if let Some(disk) = disk {
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(egui::Label::new(&disk.model).truncate());
+                            });
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let fraction = drive.used as f32 / drive.total.max(1) as f32;
+                size_bar(ui, ui.available_width(), fraction, p.primary);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let (used, total) = (format_bytes(drive.used), format_bytes(drive.total));
+                    ui.label(format!("{used} used of {total}"));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(format!("{} free", format_bytes(drive.total - drive.used)));
+                    });
+                });
+                ui.add_space(8.0);
+                if health.is_none() {
+                    ui.small("Reading disk health...");
+                }
+                if let Some(disk) = disk {
+                    disk_facts(ui, disk);
+                }
+                match state.speeds.get(&drive.root) {
+                    Some(Ok(speeds)) => speed_table(ui, &drive.root, speeds),
+                    Some(Err(error)) => {
+                        ui.colored_label(p.error, format!("Speed test failed: {error}"));
+                    }
+                    None => {}
+                }
+            });
+            ui.add_space(8.0);
+        }
+    });
+    if cancel && let Some((root, _)) = state.testing.take() {
+        state.speeds.remove(&root);
+    }
+    if let Some(root) = test {
+        state.test_speed(root, ui.ctx());
+    }
+    if let Some(root) = scan {
+        state.target = root;
+        state.start(ui.ctx());
+    }
+}
+
+fn disk_facts(ui: &mut Ui, disk: &Health) {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let (status, color) = match disk.status {
+        health::Status::Healthy => ("Healthy", p.on_surface),
+        health::Status::Warning => ("Warning", p.tertiary),
+        health::Status::Failing => ("Failing, back up now", p.error),
+        health::Status::Unknown => ("Not reported", p.on_surface_variant),
+    };
+    let status = match disk.life {
+        Some(life) if disk.status == health::Status::Healthy => format!("{life}%"),
+        Some(life) => format!("{status} ({life}%)"),
+        None => status.to_owned(),
+    };
+    let gap = 32.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        fact(ui, "Health", &status, color);
+        if let Some(degrees) = disk.temperature {
+            fact(ui, "Temperature", &format!("{degrees} °C"), p.on_surface);
+        }
+        if let Some(hours) = disk.hours {
+            let hours = format!("{} hours", format_count(hours));
+            fact(ui, "Powered on", &hours, p.on_surface);
+        }
+        if !disk.kind.is_empty() {
+            fact(ui, "Type", &disk.kind, p.on_surface);
+        }
+    });
+    // A row of its own, so everything fits in the smallest window.
+    if let Some(nvme) = &disk.nvme {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let mut show = |label, value: String| fact(ui, label, &value, p.on_surface);
+            show("Total read", format_bytes(nvme.read));
+            show("Total written", format_bytes(nvme.written));
+            show("Power cycles", format_count(nvme.power_cycles));
+            show("Unsafe shutdowns", format_count(nvme.unsafe_shutdowns));
+            show("Spare blocks", format!("{}%", nvme.spare));
+            show("Data errors", format_count(nvme.errors));
+        });
+    }
+}
+
+/// In MB of 1,000,000 bytes, like CrystalDiskMark and the box of an SSD.
+fn speed_table(ui: &mut Ui, root: &str, speeds: &Speeds) {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let small = |text: &str| RichText::new(text).small().color(p.on_surface_variant);
+    ui.add_space(8.0);
+    egui::Grid::new(("speeds", root))
+        .spacing([32.0, 4.0])
+        .min_row_height(20.0)
+        .show(ui, |ui| {
+            for heading in [
+                "Speed test",
+                "Read MB/s",
+                "Write MB/s",
+                "CrystalDiskMark name",
+            ] {
+                ui.label(small(heading));
+            }
+            ui.end_row();
+            for (test, speed) in TESTS.iter().zip(speeds) {
+                ui.label(test.name);
+                for rate in speed {
+                    let rate = rate.map_or("-".to_owned(), |r| format!("{:.1}", r as f64 / 1e6));
+                    ui.monospace(format!("{rate:>8}"));
+                }
+                ui.label(small(test.code));
+                ui.end_row();
+            }
+        });
+}
+
+/// A small label with its value below.
+fn fact(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
+    let p = theme::palette(ui.visuals().dark_mode);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new(label).small().color(p.on_surface_variant));
+        ui.label(RichText::new(value).color(color));
+    });
 }
 
 fn message(ui: &mut Ui, title: &str, body: &str) {
@@ -116,6 +306,10 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                 } else {
                     let text = RichText::new("Scan").color(p.background);
                     start |= ui.add(Button::new(text).fill(p.primary)).clicked();
+                    if ui.button("Back to drives").clicked() {
+                        state.show_drives = true;
+                        state.read_health(ui.ctx());
+                    }
                 }
             });
         });

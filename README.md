@@ -2,7 +2,7 @@
 
 A Windows desktop app that shows where your disk space and network data go. Written in Rust with [egui](https://github.com/emilk/egui).
 
-ByteLens never deletes, moves or changes the files it scans. The only file it writes is its own settings.
+ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, a Windows startup entry if you turn that on, and a temporary 1 GB file while you run a disk speed test.
 
 ## Features
 
@@ -11,6 +11,9 @@ ByteLens never deletes, moves or changes the files it scans. The only file it wr
 - Scan a drive or folder and list the files at or above a minimum size.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
+- Disk health in percent, temperature and hours powered on, where the disk reports them.
+- For NVMe disks: total data read and written, power cycles, unsafe shutdowns, spare blocks and data errors.
+- Read and write speed test, with the four default tests of CrystalDiskMark.
 
 **Network**
 
@@ -23,6 +26,8 @@ ByteLens never deletes, moves or changes the files it scans. The only file it wr
 **Settings**
 
 - Dark, light or system theme.
+- Start with Windows.
+- Keep running in the system tray when the window is closed.
 - Default minimum file size.
 - Folders to ignore.
 

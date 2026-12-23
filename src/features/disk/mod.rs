@@ -1,7 +1,9 @@
 //! Disk feature: implements `Feature` (name, icon, ui).
 
+mod health;
 mod model;
 mod scanner;
+mod speed;
 mod state;
 mod view;
 

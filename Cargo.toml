@@ -9,6 +9,8 @@ repository = "https://github.com/DH-0216/ByteLens"
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 # Icon font. Pinned: Lucide 1.0 dropped brand icons, and the GitHub one is used.
 lucide-icons = "=0.576.0"
+# The system tray icon and its menu.
+tray-icon = { version = "0.27", default-features = false }
 windows = { version = "0.62", features = ["Networking_Connectivity", "Foundation", "Foundation_Collections"] }
 
 # Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
@@ -18,7 +20,7 @@ version = "0.38.1"
 default-features = false
 features = ["monochrome_emoji_fonts"]
 
-# Already pulled in by eframe; used for Windows networking and COM.
+# Already pulled in by eframe; used for Windows networking, COM, the registry and the disk speed test.
 [dependencies.windows-sys]
 version = "0.61"
 features = [
@@ -27,6 +29,10 @@ features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Com",
     "Win32_System_Diagnostics_Etw",

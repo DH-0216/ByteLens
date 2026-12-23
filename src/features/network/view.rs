@@ -46,8 +46,8 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
     ui.horizontal(|ui| {
         theme::quiet_selection(ui);
 
+        ui.selectable_value(&mut state.tab, Tab::ByApp, "Apps");
         ui.selectable_value(&mut state.tab, Tab::Connections, "Connections");
-        ui.selectable_value(&mut state.tab, Tab::ByApp, "By app");
         ui.selectable_value(&mut state.tab, Tab::Adapters, "Adapters");
 
         // Right to left, so the first item added is the rightmost.
