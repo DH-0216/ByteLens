@@ -32,4 +32,8 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME (Get-Item target/packager/*-setup.exe).FullName --verify-tag --notes-file notes.md
+        # The same file name in every release, so releases/latest/download/ByteLens-setup.exe
+        # always gets the newest one. The app's updater looks for a name ending in "-setup.exe".
+        run: |
+          Move-Item target/packager/*-setup.exe ByteLens-setup.exe
+          gh release create $env:GITHUB_REF_NAME ByteLens-setup.exe --verify-tag --notes-file notes.md

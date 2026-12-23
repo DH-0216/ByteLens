@@ -4,6 +4,10 @@ A Windows desktop app that shows where your disk space and network data go. Writ
 
 ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Windows startup entry if you turn that on, and a temporary 1 GB file while you run a disk speed test.
 
+## Download
+
+[Download the latest version](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe)
+
 ## Features
 
 **Disk**
