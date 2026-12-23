@@ -1,12 +1,40 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="" width="96">
+
 # ByteLens
 
-A Windows desktop app that shows where your disk space and network data go. Written in Rust with [egui](https://github.com/emilk/egui).
+A Windows desktop app that shows where your disk space and network data go.
+
+[![Latest version](https://img.shields.io/github/v/release/DH-0216/ByteLens?label=version)](https://github.com/DH-0216/ByteLens/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/DH-0216/ByteLens/total)](https://github.com/DH-0216/ByteLens/releases)
+[![CI](https://github.com/DH-0216/ByteLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DH-0216/ByteLens/actions/workflows/ci.yml)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)
+[![Written in Rust](https://img.shields.io/badge/written_in-Rust-B7410E)](https://www.rust-lang.org)
+
+[**Download for Windows**](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe)
+
+[Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
+
+<img src="assets/screenshots/drives.png" alt="Disk page: space used, health, temperature and speed test results for each drive" width="900">
+
+</div>
 
 ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Windows startup entry if you turn that on, and a temporary 1 GB file while you run a disk speed test.
 
 ## Download
 
-[Download the latest version](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe)
+[Download the latest version](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe) and run the installer. [Older versions and release notes](https://github.com/DH-0216/ByteLens/releases) are on the releases page.
+
+## Preview
+
+The screenshots use sample data.
+
+| Large files | Network use by app |
+| --- | --- |
+| ![Disk scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
+| **30-day history** | **Settings** |
+| ![Network history: a bar for each of the last 30 days and totals for each app](assets/screenshots/history.png) | ![Settings page: theme, startup, tray, scan defaults and updates](assets/screenshots/settings.png) |
 
 ## Features
 
@@ -51,7 +79,7 @@ ByteLens asks for them each time it starts. If you decline, it still runs, but i
 
 ## Build
 
-You need Windows and a recent stable [Rust](https://rustup.rs) toolchain.
+ByteLens is written in Rust with [egui](https://github.com/emilk/egui). You need Windows and a recent stable [Rust](https://rustup.rs) toolchain.
 
 ```powershell
 cargo run --release
