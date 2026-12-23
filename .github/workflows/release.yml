@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # needed to create the release
+
+jobs:
+  release:
+    # ByteLens uses Windows APIs, so it only builds on Windows.
+    runs-on: windows-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the release notes read the full history
+      - name: Check the tag matches Cargo.toml
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+      - name: Test
+        run: cargo test --locked
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version 0.11.8 --locked
+      # Also builds the exe, through before-packaging-command.
+      - name: Build installer
+        run: cargo packager --release
+      - name: Write release notes
+        run: ./scripts/generate-release-notes.ps1 $env:GITHUB_REF_NAME > notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item target/packager/*-setup.exe).FullName --verify-tag --notes-file notes.md
