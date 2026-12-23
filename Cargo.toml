@@ -11,7 +11,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["accesskit"
 lucide-icons = "=0.576.0"
 # The system tray icon and its menu.
 tray-icon = { version = "0.27", default-features = false }
-windows = { version = "0.62", features = ["Networking_Connectivity", "Foundation", "Foundation_Collections"] }
+windows = { version = "0.62", features = ["Data_Json", "Networking_Connectivity", "Foundation", "Foundation_Collections"] }
 
 # Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
 # file names with emoji do not draw as boxes.
@@ -20,15 +20,17 @@ version = "0.38.1"
 default-features = false
 features = ["monochrome_emoji_fonts"]
 
-# Already pulled in by eframe; used for Windows networking, COM, the registry and the disk speed test.
+# Already pulled in by eframe; used for Windows networking, downloads, COM, the registry and the disk speed test.
 [dependencies.windows-sys]
 version = "0.61"
 features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinInet",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Registry",
