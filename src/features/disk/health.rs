@@ -18,6 +18,21 @@ pub struct Health {
     /// Percent of the rated life left.
     pub life: Option<u32>,
     pub hours: Option<u64>,
+    pub nvme: Option<Nvme>,
+}
+
+/// What only an NVMe disk's own log tells.
+pub struct Nvme {
+    /// Percent of the spare blocks left, which replace worn ones.
+    pub spare: u8,
+    /// Bytes over the life of the disk.
+    pub read: u64,
+    pub written: u64,
+    pub power_cycles: u64,
+    /// Times the power went away without warning.
+    pub unsafe_shutdowns: u64,
+    /// Times data could not be read back correctly.
+    pub errors: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,7 +149,22 @@ impl Health {
         self.temperature = kelvin.checked_sub(273).filter(|&t| t > 0);
         // Passes 100 on a disk that outlives its rating.
         self.life = Some(100_u32.saturating_sub(log[5].into()));
-        self.hours = log[128..136].try_into().ok().map(u64::from_le_bytes);
+        // The counters have 16 bytes, of which 8 are more than any disk will fill.
+        let counter = |at: usize| {
+            let bytes = log[at..].first_chunk().copied().unwrap_or_default();
+            u64::from_le_bytes(bytes)
+        };
+        // Data is counted in thousands of 512 bytes.
+        let data = |at| counter(at).saturating_mul(512_000);
+        self.hours = Some(counter(128));
+        self.nvme = Some(Nvme {
+            spare: log[3],
+            read: data(32),
+            written: data(48),
+            power_cycles: counter(112),
+            unsafe_shutdowns: counter(144),
+            errors: counter(160),
+        });
     }
 }
 
@@ -182,6 +212,7 @@ fn parse(line: &str) -> Option<(char, u32, Health)> {
             .filter(|&w| w > 0)
             .map(|w| 100_u32.saturating_sub(w)),
         hours: hours.parse().ok().filter(|&h| h > 0),
+        nvme: None,
     };
     Some((letter.chars().next()?, number.parse().ok()?, health))
 }
@@ -214,10 +245,12 @@ mod tests {
         let mut log = [0; 512];
         log[1..3].copy_from_slice(&316_u16.to_le_bytes());
         log[5] = 16;
+        log[48..56].copy_from_slice(&2_u64.to_le_bytes());
         log[128..136].copy_from_slice(&5120_u64.to_le_bytes());
         disk.use_nvme_log(&log);
         let readings = (disk.temperature, disk.life, disk.hours);
         assert_eq!(readings, (Some(43), Some(84), Some(5120)));
+        assert_eq!(disk.nvme.as_ref().unwrap().written, 1_024_000);
 
         log[5] = 120;
         disk.use_nvme_log(&log);
@@ -231,6 +264,13 @@ mod tests {
         let disk = &disks[&'C'];
         println!("{} | {} | {:?}", disk.model, disk.kind, disk.status);
         println!("{:?} {:?} {:?}", disk.temperature, disk.life, disk.hours);
+        if let Some(n) = &disk.nvme {
+            println!("spare {} read {} written {}", n.spare, n.read, n.written);
+            println!(
+                "cycles {} unsafe {} errors {}",
+                n.power_cycles, n.unsafe_shutdowns, n.errors
+            );
+        }
         assert!(!disk.model.is_empty());
     }
 }

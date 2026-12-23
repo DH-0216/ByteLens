@@ -7,7 +7,7 @@ use eframe::egui;
 
 use super::health::{self, Health};
 use super::scanner::{self, Drive, Progress, Report};
-use super::speed::{self, Speed};
+use super::speed::{self, Speeds};
 use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
 use crate::core::worker::Worker;
@@ -15,6 +15,11 @@ use crate::core::worker::Worker;
 pub enum Message {
     Progress(Progress),
     Done(std::io::Result<Report>),
+}
+
+pub enum SpeedMessage {
+    Progress(Speeds),
+    Done(std::io::Result<()>),
 }
 
 pub enum Status {
@@ -56,9 +61,9 @@ pub struct DiskState {
     pub health: Option<HashMap<char, Health>>,
     health_reader: Option<Worker<HashMap<char, Health>>>,
     /// The drive being speed tested. Dropping the worker stops the test.
-    pub testing: Option<(String, Worker<std::io::Result<Speed>>)>,
+    pub testing: Option<(String, Worker<SpeedMessage>)>,
     /// Last speed test of each drive, or why it failed.
-    pub speeds: HashMap<String, Result<Speed, String>>,
+    pub speeds: HashMap<String, Result<Speeds, String>>,
     /// The saved default last copied into the inputs.
     default_min: (u64, Unit),
 }
@@ -171,8 +176,12 @@ impl DiskState {
         };
         let worker = Worker::spawn(
             move || ctx.request_repaint(),
-            move |cancel, send| send(speed::test(&folder, cancel)),
+            move |cancel, send| {
+                let result = speed::run(&folder, cancel, &|s| send(SpeedMessage::Progress(s)));
+                send(SpeedMessage::Done(result));
+            },
         );
+        self.speeds.insert(root.clone(), Ok(Speeds::default()));
         self.testing = Some((root, worker));
     }
 
@@ -186,11 +195,24 @@ impl DiskState {
         {
             self.health = Some(health);
         }
-        if let Some((root, worker)) = &self.testing
-            && let Ok(result) = worker.messages.try_recv()
-        {
-            self.speeds
-                .insert(root.clone(), result.map_err(|e| e.to_string()));
+        let Some((root, worker)) = &self.testing else {
+            return;
+        };
+        let mut done = false;
+        for message in worker.messages.try_iter() {
+            match message {
+                SpeedMessage::Progress(speeds) => {
+                    self.speeds.insert(root.clone(), Ok(speeds));
+                }
+                SpeedMessage::Done(result) => {
+                    done = true;
+                    if let Err(e) = result {
+                        self.speeds.insert(root.clone(), Err(e.to_string()));
+                    }
+                }
+            }
+        }
+        if done {
             self.testing = None;
             // The test warms the disk up.
             self.read_health(ctx);

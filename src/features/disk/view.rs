@@ -6,6 +6,7 @@ use eframe::egui::{
 
 use super::health::{self, Health};
 use super::scanner::{self, Progress, Report};
+use super::speed::{Speeds, TESTS};
 use super::state::{DiskState, Sort, Status};
 use crate::core::format::{format_bytes, format_count, format_file_time};
 use crate::core::shell;
@@ -86,8 +87,8 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
                             other => {
                                 let button = Button::new("Test speed");
                                 let response = ui.add_enabled(other.is_none(), button);
-                                let note = "Writes a temporary file of up to 1 GB, reads it back, \
-                                            then deletes it.";
+                                let note = "Takes up to a minute. Writes up to 9 GB in total to \
+                                            a temporary 1 GB file, then deletes it.";
                                 if response.on_hover_text(note).clicked() {
                                     test = Some(drive.root.clone());
                                 }
@@ -115,27 +116,22 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
                 if health.is_none() {
                     ui.small("Reading disk health...");
                 }
-                let speed = state.speeds.get(&drive.root);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 32.0;
-                    if let Some(disk) = disk {
-                        disk_facts(ui, disk);
+                if let Some(disk) = disk {
+                    disk_facts(ui, disk);
+                }
+                match state.speeds.get(&drive.root) {
+                    Some(Ok(speeds)) => speed_table(ui, &drive.root, speeds),
+                    Some(Err(error)) => {
+                        ui.colored_label(p.error, format!("Speed test failed: {error}"));
                     }
-                    if let Some(Ok(speed)) = speed {
-                        let rate = |bytes| format!("{}/s", format_bytes(bytes));
-                        fact(ui, "Read speed", &rate(speed.read), p.on_surface);
-                        fact(ui, "Write speed", &rate(speed.write), p.on_surface);
-                    }
-                });
-                if let Some(Err(error)) = speed {
-                    ui.colored_label(p.error, format!("Speed test failed: {error}"));
+                    None => {}
                 }
             });
             ui.add_space(8.0);
         }
     });
-    if cancel {
-        state.testing = None;
+    if cancel && let Some((root, _)) = state.testing.take() {
+        state.speeds.remove(&root);
     }
     if let Some(root) = test {
         state.test_speed(root, ui.ctx());
@@ -159,17 +155,64 @@ fn disk_facts(ui: &mut Ui, disk: &Health) {
         Some(life) => format!("{status} ({life}%)"),
         None => status.to_owned(),
     };
-    fact(ui, "Health", &status, color);
-    if let Some(degrees) = disk.temperature {
-        fact(ui, "Temperature", &format!("{degrees} °C"), p.on_surface);
+    let gap = 32.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        fact(ui, "Health", &status, color);
+        if let Some(degrees) = disk.temperature {
+            fact(ui, "Temperature", &format!("{degrees} °C"), p.on_surface);
+        }
+        if let Some(hours) = disk.hours {
+            let hours = format!("{} hours", format_count(hours));
+            fact(ui, "Powered on", &hours, p.on_surface);
+        }
+        if !disk.kind.is_empty() {
+            fact(ui, "Type", &disk.kind, p.on_surface);
+        }
+    });
+    // A row of its own, so everything fits in the smallest window.
+    if let Some(nvme) = &disk.nvme {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let mut show = |label, value: String| fact(ui, label, &value, p.on_surface);
+            show("Total read", format_bytes(nvme.read));
+            show("Total written", format_bytes(nvme.written));
+            show("Power cycles", format_count(nvme.power_cycles));
+            show("Unsafe shutdowns", format_count(nvme.unsafe_shutdowns));
+            show("Spare blocks", format!("{}%", nvme.spare));
+            show("Data errors", format_count(nvme.errors));
+        });
     }
-    if let Some(hours) = disk.hours {
-        let hours = format!("{} hours", format_count(hours));
-        fact(ui, "Powered on", &hours, p.on_surface);
-    }
-    if !disk.kind.is_empty() {
-        fact(ui, "Type", &disk.kind, p.on_surface);
-    }
+}
+
+/// In MB of 1,000,000 bytes, like CrystalDiskMark and the box of an SSD.
+fn speed_table(ui: &mut Ui, root: &str, speeds: &Speeds) {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let small = |text: &str| RichText::new(text).small().color(p.on_surface_variant);
+    ui.add_space(8.0);
+    egui::Grid::new(("speeds", root))
+        .spacing([32.0, 4.0])
+        .min_row_height(20.0)
+        .show(ui, |ui| {
+            for heading in [
+                "Speed test",
+                "Read MB/s",
+                "Write MB/s",
+                "CrystalDiskMark name",
+            ] {
+                ui.label(small(heading));
+            }
+            ui.end_row();
+            for (test, speed) in TESTS.iter().zip(speeds) {
+                ui.label(test.name);
+                for rate in speed {
+                    let rate = rate.map_or("-".to_owned(), |r| format!("{:.1}", r as f64 / 1e6));
+                    ui.monospace(format!("{rate:>8}"));
+                }
+                ui.label(small(test.code));
+                ui.end_row();
+            }
+        });
 }
 
 /// A small label with its value below.
