@@ -1,4 +1,4 @@
-//! Colors, fonts, spacing (dark and light). Values come from designs/bytelens_design_system.md.
+//! Colors, fonts, spacing (dark and light).
 
 use std::sync::Arc;
 
