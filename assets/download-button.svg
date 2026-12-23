@@ -1,5 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="207" height="40" viewBox="0 0 248 48">
-  <rect width="248" height="48" rx="8" fill="#00687A"/>
-  <path d="M32 15v13m-6-6 6 6 6-6M24 33h16" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="52" y="30" textLength="172" fill="#fff" font-family="'Segoe UI',Helvetica,Arial,sans-serif" font-size="17" font-weight="600">Download for Windows</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="54" viewBox="0 0 270 68">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00687A"/>
+      <stop offset="1" stop-color="#004E5C"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="268" height="66" rx="16" fill="url(#bg)" stroke="#4CD7F6" stroke-opacity=".6" stroke-width="1.5"/>
+  <path d="M24 22h11v11H24zM37 22h11v11H37zM24 35h11v11H24zM37 35h11v11H37z" fill="#fff" stroke="#fff" stroke-linejoin="round"/>
+  <g font-family="'Segoe UI',Helvetica,Arial,sans-serif">
+    <text x="64" y="28" font-size="13" fill="#D3F5FC">Download for Windows</text>
+    <text x="64" y="49" font-size="18" font-weight="600" fill="#fff">Windows Installer</text>
+  </g>
+  <path d="M238 25v14m-6-6 6 6 6-6M231 45h14" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
