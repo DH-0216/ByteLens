@@ -118,6 +118,7 @@ pub fn scan(
 pub struct Drive {
     pub root: String,
     pub used: u64,
+    pub total: u64,
 }
 
 #[link(name = "kernel32")]
@@ -149,6 +150,7 @@ pub fn drives() -> Vec<Drive> {
                 root,
                 // A quota can make `total` smaller than `free`.
                 used: total.saturating_sub(free),
+                total,
             })
         })
         .collect()

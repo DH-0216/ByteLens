@@ -1,10 +1,14 @@
 //! Scan status, results, sort order.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
+use super::health::{self, Health};
 use super::scanner::{self, Drive, Progress, Report};
+use super::speed::{self, Speed};
+use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
 use crate::core::worker::Worker;
 
@@ -46,6 +50,15 @@ pub struct DiskState {
     pub scanned: PathBuf,
     pub scanned_min: u64,
     pub settings: Shared,
+    /// Show the drives in place of the results.
+    pub show_drives: bool,
+    /// By drive letter. None until first read.
+    pub health: Option<HashMap<char, Health>>,
+    health_reader: Option<Worker<HashMap<char, Health>>>,
+    /// The drive being speed tested. Dropping the worker stops the test.
+    pub testing: Option<(String, Worker<std::io::Result<Speed>>)>,
+    /// Last speed test of each drive, or why it failed.
+    pub speeds: HashMap<String, Result<Speed, String>>,
     /// The saved default last copied into the inputs.
     default_min: (u64, Unit),
 }
@@ -74,6 +87,11 @@ impl DiskState {
             scanned: PathBuf::new(),
             scanned_min: 0,
             settings,
+            show_drives: false,
+            health: None,
+            health_reader: None,
+            testing: None,
+            speeds: HashMap::new(),
             default_min,
         }
     }
@@ -100,6 +118,9 @@ impl DiskState {
         let root = PathBuf::from(target);
         let min = self.min_size.saturating_mul(self.unit.bytes());
         self.drives = scanner::drives();
+        self.show_drives = false;
+        // A scan and a speed test would slow each other down.
+        self.testing = None;
         self.scanned = root.clone();
         self.scanned_min = min;
         self.rows.clear();
@@ -118,6 +139,62 @@ impl DiskState {
             worker,
             progress: Progress::default(),
         };
+    }
+
+    /// Reads the disks again, keeping the old values on screen until the new ones arrive.
+    pub fn read_health(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.health_reader = Some(Worker::spawn(
+            move || ctx.request_repaint(),
+            |_, send| send(health::read()),
+        ));
+    }
+
+    pub fn test_speed(&mut self, root: String, ctx: &egui::Context) {
+        self.drives = scanner::drives();
+        let free = self.drives.iter().find(|d| d.root == root);
+        let free = free.map_or(0, |d| d.total - d.used);
+        // Never fill the disk up.
+        if free < 2 * speed::FILE_SIZE {
+            let needed = format_bytes(2 * speed::FILE_SIZE);
+            let error = format!("needs {needed} of free space");
+            self.speeds.insert(root, Err(error));
+            return;
+        }
+        let ctx = ctx.clone();
+        // Without admin rights the top of the system drive cannot be written to.
+        let temp = std::env::temp_dir();
+        let folder = if temp.starts_with(&root) {
+            temp
+        } else {
+            PathBuf::from(&root)
+        };
+        let worker = Worker::spawn(
+            move || ctx.request_repaint(),
+            move |cancel, send| send(speed::test(&folder, cancel)),
+        );
+        self.testing = Some((root, worker));
+    }
+
+    /// Collects finished health readings and speed tests.
+    pub fn poll_drives(&mut self, ctx: &egui::Context) {
+        if self.health.is_none() && self.health_reader.is_none() {
+            self.read_health(ctx);
+        }
+        if let Some(reader) = &self.health_reader
+            && let Ok(health) = reader.messages.try_recv()
+        {
+            self.health = Some(health);
+        }
+        if let Some((root, worker)) = &self.testing
+            && let Ok(result) = worker.messages.try_recv()
+        {
+            self.speeds
+                .insert(root.clone(), result.map_err(|e| e.to_string()));
+            self.testing = None;
+            // The test warms the disk up.
+            self.read_health(ctx);
+        }
     }
 
     pub fn poll(&mut self) {

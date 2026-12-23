@@ -136,7 +136,6 @@ impl Feature for Settings {
             });
             ui.add_space(16.0);
 
-            ui.label("ByteLens is read-only. It never deletes, moves or changes your files.");
             if save {
                 settings.save();
             }
