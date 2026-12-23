@@ -12,7 +12,7 @@ A Windows desktop app that shows where your disk space and network data go.
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)
 [![Written in Rust](https://img.shields.io/badge/written_in-Rust-B7410E)](https://www.rust-lang.org)
 
-[**Download for Windows**](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe)
+[![Download for Windows](assets/download-button.svg)](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe)
 
 [Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
 
