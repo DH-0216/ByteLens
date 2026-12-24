@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 
-#[derive(Clone)]
+#[derive(Default, Clone)]
 pub struct Adapter {
     pub id: u64,
     pub name: String,

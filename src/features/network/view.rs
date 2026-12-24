@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{
-    self, Align, Button, Color32, Label, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui,
-    WidgetInfo, pos2,
+    self, Align, Button, Color32, ComboBox, Label, Layout, RichText, ScrollArea, Sense, Shape,
+    Stroke, Ui, WidgetInfo, pos2,
 };
 
 use super::history_view;
 use super::model::{Adapter, Connection};
-use super::state::{Data, HISTORY, NetworkState, Tab};
+use super::state::{Data, HISTORY, NetworkState, Since, Tab};
 use super::traffic;
 use crate::core::format::{format_bytes, format_count};
 use crate::ui::theme;
@@ -18,6 +18,8 @@ use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::stat_card::{card, stat_card};
 
 pub(super) const ROW: f32 = 32.0;
+/// Height of the total card's title, which is also a dropdown.
+const TITLE: f32 = 14.0;
 
 /// Bytes per second, in the same units as file sizes.
 fn format_speed(bytes_per_second: f64) -> String {
@@ -36,7 +38,7 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
 
-    cards(&data, state.history.before_start(), ui);
+    cards(&data, &mut state.since, state.history.before_start(), ui);
     ui.add_space(8.0);
     // The live chart gives its room to the history, which has its own.
     if state.tab != Tab::History {
@@ -112,25 +114,16 @@ fn history_tab(ui: &mut Ui, tab: &mut Tab) {
     }
 }
 
-/// Data used since power-on, download and upload apart. As tall as a [`stat_card`].
-fn since_on_card(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
+/// A card of one download and one upload figure under a title. As tall as a [`stat_card`].
+fn pair_card(ui: &mut Ui, title: impl FnOnce(&mut Ui) -> (String, String)) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let total = |before: fn((u64, u64)) -> u64| {
-        before_start.map_or_else(str::to_owned, |b| {
-            format_bytes(before(b) + before(data.moved))
-        })
-    };
     card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let small = |text: &str| RichText::new(text).small().color(p.on_surface_variant);
-        ui.label(small("Since the PC turned on"));
-        for (name, value, color) in [
-            ("Download", total(|b| b.0), p.primary),
-            ("Upload", total(|b| b.1), p.secondary),
-        ] {
+        let (down, up) = title(ui);
+        for (name, value, color) in [("Download", down, p.primary), ("Upload", up, p.secondary)] {
             let row = egui::vec2(ui.available_width(), 21.4);
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                ui.label(small(name));
+                ui.label(RichText::new(name).small().color(p.on_surface_variant));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let value = RichText::new(value).monospace().size(15.0);
                     ui.label(value.variation("wght", 600.0).color(color));
@@ -140,11 +133,41 @@ fn since_on_card(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut U
     });
 }
 
+/// The card's title as a dropdown, drawn like the plain titles of the cards beside it.
+fn since_picker(since: &mut Since, ui: &mut Ui) {
+    let row = egui::vec2(ui.available_width(), TITLE);
+    ui.allocate_ui(row, |ui| {
+        ui.spacing_mut().interact_size.y = TITLE;
+        ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        // Hover and keyboard focus still show, drawn past the text without taking up space.
+        for state in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+            state.expansion = 5.0;
+        }
+        let response = ComboBox::from_id_salt("used-since")
+            .selected_text(RichText::new(since.label()).small())
+            .width(row.x)
+            .icon(icon::dropdown)
+            .show_ui(ui, |ui| {
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
+                for choice in [Since::PcStart, Since::AppStart, Since::Connection] {
+                    ui.selectable_value(since, choice, choice.label());
+                }
+            })
+            .response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            let label = format!("Data used, {}", since.label());
+            WidgetInfo::labeled(egui::Role::ComboBox, true, label)
+        });
+    });
+}
+
 /// `before_start` is the data used from power-on until ByteLens started, or a message.
-fn cards(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
+fn cards(data: &Data, since: &mut Since, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let received: u64 = data.adapters.iter().map(|a| a.received).sum();
-    let sent: u64 = data.adapters.iter().map(|a| a.sent).sum();
     let established: Vec<&Connection> = data
         .connections
         .iter()
@@ -159,35 +182,31 @@ fn cards(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
         .max_by_key(|a| (a.network.is_some(), a.received + a.sent));
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
 
-    // A narrow window has no room for active connections: the Connections tab has its numbers.
-    let count = if ui.available_width() < 960.0 { 4 } else { 5 };
-    ui.columns(count, |columns| {
-        stat_card(
-            &mut columns[0],
-            "Download speed",
-            &format_speed(down),
-            &format!("{} on this connection", format_bytes(received)),
-            Some(p.primary),
-        );
-        stat_card(
-            &mut columns[1],
-            "Upload speed",
-            &format_speed(up),
-            &format!("{} on this connection", format_bytes(sent)),
-            Some(p.secondary),
-        );
-        since_on_card(data, before_start, &mut columns[2]);
-        if count == 5 {
-            stat_card(
-                &mut columns[3],
-                "Active connections",
-                &format_count(established.len() as u64),
-                &format!("Across {} apps", apps.len()),
-                None,
+    ui.columns(4, |columns| {
+        pair_card(&mut columns[0], |ui| {
+            since_picker(since, ui);
+            match data.used(*since, before_start) {
+                Ok((down, up)) => (format_bytes(down), format_bytes(up)),
+                Err(message) => (message.to_owned(), message.to_owned()),
+            }
+        });
+        pair_card(&mut columns[1], |ui| {
+            ui.label(
+                RichText::new("Speed now")
+                    .small()
+                    .color(p.on_surface_variant),
             );
-        }
+            (format_speed(down), format_speed(up))
+        });
         stat_card(
-            &mut columns[count - 1],
+            &mut columns[2],
+            "Active connections",
+            &format_count(established.len() as u64),
+            &format!("Across {} apps", apps.len()),
+            None,
+        );
+        stat_card(
+            &mut columns[3],
             "Network",
             link.map_or("Offline", |a| a.network.as_deref().unwrap_or(&a.name)),
             &link.map_or_else(

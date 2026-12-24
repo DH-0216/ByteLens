@@ -35,7 +35,43 @@ pub struct Data {
     pub counting: bool,
 }
 
+/// Where the total data card starts counting.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum Since {
+    #[default]
+    PcStart,
+    AppStart,
+    Connection,
+}
+
+impl Since {
+    pub fn label(self) -> &'static str {
+        match self {
+            Since::PcStart => "Since PC start",
+            Since::AppStart => "Since ByteLens start",
+            Since::Connection => "This connection",
+        }
+    }
+}
+
 impl Data {
+    /// (received, sent) since the chosen start. `before_start` is what the PC had already used
+    /// when ByteLens started, or what to show while that is unknown.
+    pub fn used<'a>(
+        &self,
+        since: Since,
+        before_start: Result<(u64, u64), &'a str>,
+    ) -> Result<(u64, u64), &'a str> {
+        match since {
+            Since::PcStart => before_start.map(|b| (b.0 + self.moved.0, b.1 + self.moved.1)),
+            Since::AppStart => Ok(self.moved),
+            Since::Connection => Ok(self
+                .adapters
+                .iter()
+                .fold((0, 0), |sum, a| (sum.0 + a.received, sum.1 + a.sent))),
+        }
+    }
+
     /// Moves one tick of traffic into the totals.
     fn count(&mut self, new: Totals, names: &HashMap<u32, String>) {
         // Closed connections keep counting toward their app, but their own entry goes.
@@ -75,6 +111,7 @@ pub enum Tab {
 pub struct NetworkState {
     pub data: Arc<Mutex<Data>>,
     pub tab: Tab,
+    pub since: Since,
     pub filter: String,
     pub history: History,
     /// Apps whose connections are shown.
@@ -173,6 +210,23 @@ fn sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_used_depends_on_where_counting_starts() {
+        let data = Data {
+            moved: (5, 2),
+            adapters: vec![Adapter {
+                received: 3,
+                sent: 1,
+                ..Adapter::default()
+            }],
+            ..Data::default()
+        };
+        assert_eq!(data.used(Since::PcStart, Ok((100, 10))), Ok((105, 12)));
+        assert_eq!(data.used(Since::PcStart, Err("...")), Err("..."));
+        assert_eq!(data.used(Since::AppStart, Err("...")), Ok((5, 2)));
+        assert_eq!(data.used(Since::Connection, Err("...")), Ok((3, 1)));
+    }
 
     #[test]
     fn traffic_adds_up_per_app_and_closed_connections_are_dropped() {
