@@ -24,6 +24,8 @@ pub struct Data {
     pub connections: Vec<Connection>,
     /// (down, up) in bytes per second, oldest first.
     pub speeds: VecDeque<(f64, f64)>,
+    /// (received, sent) through all adapters since ByteLens started.
+    pub moved: (u64, u64),
     pub error: Option<String>,
     pub ready: bool,
     /// (received, sent) since the trace started. Empty without admin rights.
@@ -140,8 +142,10 @@ fn sample(
                 Ok(found) => {
                     if let Some((then, before)) = &previous {
                         let seconds = now.duration_since(*then).as_secs_f64();
-                        data.speeds
-                            .push_back(adapters::speed(before, &found, seconds));
+                        let (down, up) = adapters::speed(before, &found, seconds);
+                        data.moved.0 += (down * seconds) as u64;
+                        data.moved.1 += (up * seconds) as u64;
+                        data.speeds.push_back((down, up));
                         if data.speeds.len() > HISTORY {
                             data.speeds.pop_front();
                         }

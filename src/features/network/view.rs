@@ -25,6 +25,7 @@ fn format_speed(bytes_per_second: f64) -> String {
 }
 
 pub fn page(state: &mut NetworkState, ui: &mut Ui) {
+    state.history.poll();
     let data = state.data.clone();
     let data = data.lock().unwrap_or_else(|e| e.into_inner());
     if !data.ready {
@@ -35,7 +36,7 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
 
-    cards(&data, ui);
+    cards(&data, state.history.before_start(), ui);
     ui.add_space(8.0);
     // The live chart gives its room to the history, which has its own.
     if state.tab != Tab::History {
@@ -111,7 +112,36 @@ fn history_tab(ui: &mut Ui, tab: &mut Tab) {
     }
 }
 
-fn cards(data: &Data, ui: &mut Ui) {
+/// Data used since power-on, download and upload apart. As tall as a [`stat_card`].
+fn since_on_card(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let total = |before: fn((u64, u64)) -> u64| {
+        before_start.map_or_else(str::to_owned, |b| {
+            format_bytes(before(b) + before(data.moved))
+        })
+    };
+    card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let small = |text: &str| RichText::new(text).small().color(p.on_surface_variant);
+        ui.label(small("Since the PC turned on"));
+        for (name, value, color) in [
+            ("Download", total(|b| b.0), p.primary),
+            ("Upload", total(|b| b.1), p.secondary),
+        ] {
+            let row = egui::vec2(ui.available_width(), 21.4);
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                ui.label(small(name));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let value = RichText::new(value).monospace().size(15.0);
+                    ui.label(value.variation("wght", 600.0).color(color));
+                });
+            });
+        }
+    });
+}
+
+/// `before_start` is the data used from power-on until ByteLens started, or a message.
+fn cards(data: &Data, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let received: u64 = data.adapters.iter().map(|a| a.received).sum();
     let sent: u64 = data.adapters.iter().map(|a| a.sent).sum();
@@ -129,30 +159,35 @@ fn cards(data: &Data, ui: &mut Ui) {
         .max_by_key(|a| (a.network.is_some(), a.received + a.sent));
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
 
-    ui.columns(4, |columns| {
+    // A narrow window has no room for active connections: the Connections tab has its numbers.
+    let count = if ui.available_width() < 960.0 { 4 } else { 5 };
+    ui.columns(count, |columns| {
         stat_card(
             &mut columns[0],
             "Download speed",
             &format_speed(down),
-            &format!("{} since Windows started", format_bytes(received)),
+            &format!("{} on this connection", format_bytes(received)),
             Some(p.primary),
         );
         stat_card(
             &mut columns[1],
             "Upload speed",
             &format_speed(up),
-            &format!("{} since Windows started", format_bytes(sent)),
+            &format!("{} on this connection", format_bytes(sent)),
             Some(p.secondary),
         );
+        since_on_card(data, before_start, &mut columns[2]);
+        if count == 5 {
+            stat_card(
+                &mut columns[3],
+                "Active connections",
+                &format_count(established.len() as u64),
+                &format!("Across {} apps", apps.len()),
+                None,
+            );
+        }
         stat_card(
-            &mut columns[2],
-            "Active connections",
-            &format_count(established.len() as u64),
-            &format!("Across {} apps", apps.len()),
-            None,
-        );
-        stat_card(
-            &mut columns[3],
+            &mut columns[count - 1],
             "Network",
             link.map_or("Offline", |a| a.network.as_deref().unwrap_or(&a.name)),
             &link.map_or_else(
@@ -268,7 +303,13 @@ fn usage(ui: &mut Ui, widths: [f32; 2], counting: bool, bytes: Option<&(u64, u64
 
 /// One line of the Connections table.
 enum Row<'a> {
-    App(&'a str, usize, bool),
+    App {
+        name: &'a str,
+        processes: usize,
+        connections: usize,
+        established: usize,
+        open: bool,
+    },
     Connection(&'a Connection),
 }
 
@@ -282,7 +323,17 @@ fn grouped<'a>(found: &[&'a Connection], expanded: &BTreeSet<String>) -> Vec<Row
     let mut rows = Vec::new();
     for ((_, app), connections) in apps {
         let open = expanded.contains(app);
-        rows.push(Row::App(app, connections.len(), open));
+        let processes: BTreeSet<u32> = connections.iter().map(|c| c.pid).collect();
+        rows.push(Row::App {
+            name: app,
+            processes: processes.len(),
+            connections: connections.len(),
+            established: connections
+                .iter()
+                .filter(|c| c.state == "Established")
+                .count(),
+            open,
+        });
         if open {
             rows.extend(connections.into_iter().map(Row::Connection));
         }
@@ -315,57 +366,81 @@ fn toggle(ui: &mut Ui, app: &str, open: bool) -> bool {
 
 fn connections(data: &Data, found: &[&Connection], expanded: &mut BTreeSet<String>, ui: &mut Ui) {
     let lines = grouped(found, expanded);
-    // The address and state columns say nothing until an app is open, so they are not drawn.
+    // The addresses say nothing until an app is open, so their column is not drawn.
     let open = lines.iter().any(|line| matches!(line, Row::Connection(_)));
-    let [app, remote, local, status, down, up] = if open {
+    let [app, pid, remote, local, status, down, up] = if open {
         header(
             ui,
             [
-                ("Application", 0.22),
-                ("Connected to", 0.27),
-                ("Local address", 0.21),
-                ("State", 0.12),
-                ("Download", 0.09),
-                ("Upload", 0.09),
+                ("Application", 0.19),
+                ("Process ID", 0.135),
+                ("Connected to", 0.135),
+                ("Local address", 0.135),
+                ("State", 0.135),
+                ("Download", 0.135),
+                ("Upload", 0.135),
             ],
         )
     } else {
-        let [app, count, down, up] = header(
+        let [app, processes, count, established, down, up] = header(
             ui,
             [
-                ("Application", 0.4),
-                ("Connections", 0.3),
+                ("Application", 0.25),
+                ("Processes", 0.15),
+                ("Connections", 0.15),
+                ("Established", 0.15),
                 ("Download", 0.15),
                 ("Upload", 0.15),
             ],
         );
-        [app, count, 0.0, 0.0, down, up]
+        [app, processes, count, 0.0, established, down, up]
+    };
+    // With an app open, the headers describe its connections, so an app's counts name themselves.
+    let counted = |count: usize, one: &str, many: &str| {
+        let noun = if count == 1 { one } else { many };
+        RichText::new(if open {
+            format!("{count} {noun}")
+        } else {
+            count.to_string()
+        })
+        .small()
     };
     rows(ui, lines.len(), |ui, i| match lines[i] {
-        Row::App(name, count, expanded_now) => {
+        Row::App {
+            name,
+            processes,
+            connections,
+            established,
+            open: expanded_now,
+        } => {
             cell(ui, app, ROW, |ui| {
                 if toggle(ui, name, expanded_now) && !expanded.remove(name) {
                     expanded.insert(name.to_owned());
                 }
             });
-            let noun = if count == 1 {
-                "connection"
-            } else {
-                "connections"
-            };
-            text(ui, remote, RichText::new(format!("{count} {noun}")).small());
-            // Keeps Download and Upload in their columns beside open apps.
+            text(ui, pid, counted(processes, "process", "processes"));
+            text(
+                ui,
+                remote,
+                counted(connections, "connection", "connections"),
+            );
+            // Keeps the later columns in place beside open apps.
             if open {
                 text(ui, local, "");
-                text(ui, status, "");
             }
+            text(
+                ui,
+                status,
+                counted(established, "established", "established"),
+            );
             usage(ui, [down, up], data.counting, data.app_bytes.get(name));
         }
         Row::Connection(c) => {
             cell(ui, app, ROW, |ui| {
                 ui.add_space(22.0);
-                ui.add(Label::new(RichText::new(format!("Process {}", c.pid)).small()).truncate());
+                ui.add(Label::new(RichText::new(&c.app).small()).truncate());
             });
+            text(ui, pid, mono(c.pid));
             text(ui, remote, mono(c.remote));
             text(ui, local, mono(c.local));
             text(ui, status, RichText::new(c.state).small());
@@ -459,30 +534,39 @@ mod tests {
 
     #[test]
     fn connections_group_under_one_row_per_app() {
-        let connection = |app: &str| Connection {
-            pid: 1,
+        let connection = |pid, app: &str, state| Connection {
+            pid,
             app: app.to_owned(),
             local: ([10, 0, 0, 1], 1).into(),
             remote: ([1, 1, 1, 1], 443).into(),
-            state: "Established",
+            state,
         };
         let all = [
-            connection("b.exe"),
-            connection("A.exe"),
-            connection("b.exe"),
+            connection(1, "b.exe", "Established"),
+            connection(2, "A.exe", "Established"),
+            connection(3, "b.exe", "Closing"),
         ];
         let found: Vec<&Connection> = all.iter().collect();
         let shape = |expanded: &BTreeSet<String>| -> Vec<String> {
             grouped(&found, expanded)
                 .iter()
                 .map(|row| match row {
-                    Row::App(name, count, _) => format!("{name} {count}"),
+                    Row::App {
+                        name,
+                        processes,
+                        connections,
+                        established,
+                        ..
+                    } => format!("{name} {processes} {connections} {established}"),
                     Row::Connection(c) => format!("- {}", c.app),
                 })
                 .collect()
         };
-        assert_eq!(shape(&BTreeSet::new()), ["A.exe 1", "b.exe 2"]);
+        assert_eq!(shape(&BTreeSet::new()), ["A.exe 1 1 1", "b.exe 2 2 1"]);
         let open = BTreeSet::from(["b.exe".to_owned()]);
-        assert_eq!(shape(&open), ["A.exe 1", "b.exe 2", "- b.exe", "- b.exe"]);
+        assert_eq!(
+            shape(&open),
+            ["A.exe 1 1 1", "b.exe 2 2 1", "- b.exe", "- b.exe"]
+        );
     }
 }
