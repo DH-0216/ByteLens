@@ -1,11 +1,11 @@
-//! The History tab: a bar per day and totals per app.
+//! The History tab: data used in a chosen period, with a bar per day and totals per app.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
-use eframe::egui::{self, ComboBox, RichText, Sense, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{self, Align, ComboBox, Layout, RichText, Sense, Ui, WidgetInfo, pos2, vec2};
 
-use super::history::{self, DAYS, Day};
+use super::history::{self, DAYS, Day, Part};
 use super::view::{header, mono, rows, text};
 use crate::core::format::format_bytes;
 use crate::core::worker::Worker;
@@ -13,9 +13,38 @@ use crate::ui::theme;
 use crate::ui::widgets::icon;
 
 enum Message {
-    Day(Day),
+    Part(Part),
     /// True if some network could not be read.
     Done(Result<bool, String>),
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Range {
+    Today,
+    Last24Hours,
+    Week,
+    #[default]
+    Month,
+}
+
+impl Range {
+    fn label(self) -> &'static str {
+        match self {
+            Range::Today => "Today",
+            Range::Last24Hours => "Last 24 hours",
+            Range::Week => "Last 7 days",
+            Range::Month => "Last 30 days",
+        }
+    }
+
+    /// How many [`Day`]s it holds once read.
+    fn len(self) -> usize {
+        match self {
+            Range::Today | Range::Last24Hours => 1,
+            Range::Week => 7,
+            Range::Month => DAYS,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -23,6 +52,10 @@ pub struct History {
     worker: Option<Worker<Message>>,
     /// Newest first, filling up while loading.
     days: Vec<Day>,
+    last_24_hours: Option<Day>,
+    /// (received, sent) from power-on until ByteLens started. Read once: live counting takes over from there.
+    before_start: Option<(u64, u64)>,
+    range: Range,
     done: bool,
     /// When the records on screen were asked for; they do not update by themselves.
     read_at: Option<Instant>,
@@ -35,6 +68,7 @@ pub struct History {
 impl History {
     pub fn load(&mut self, ctx: &egui::Context) {
         self.days.clear();
+        self.last_24_hours = None;
         self.done = false;
         self.read_at = Some(Instant::now());
         self.error = None;
@@ -43,17 +77,27 @@ impl History {
         self.worker = Some(Worker::spawn(
             move || ctx.request_repaint(),
             |cancel, send| {
-                let result = history::load(cancel, &|day| send(Message::Day(day)));
+                let result = history::load(cancel, &|part| send(Message::Part(part)));
                 send(Message::Done(result.map_err(|e| e.to_string())));
             },
         ));
     }
 
-    fn poll(&mut self) {
+    /// (received, sent) from power-on until ByteLens started, or what to show instead.
+    pub fn before_start(&self) -> Result<(u64, u64), &'static str> {
+        self.before_start
+            .ok_or(if self.done { "\u{2014}" } else { "Reading..." })
+    }
+
+    pub fn poll(&mut self) {
         let Some(worker) = &self.worker else { return };
         for message in worker.messages.try_iter() {
             match message {
-                Message::Day(day) => self.days.push(day),
+                Message::Part(Part::Day(day)) => self.days.push(day),
+                Message::Part(Part::SinceTurnedOn(day)) => {
+                    self.before_start.get_or_insert(of_day(&day, None));
+                }
+                Message::Part(Part::Last24Hours(day)) => self.last_24_hours = Some(day),
                 Message::Done(result) => {
                     self.done = true;
                     match result {
@@ -63,6 +107,14 @@ impl History {
                 }
             }
         }
+    }
+}
+
+/// What has been read of the period so far, newest first.
+fn in_range<'a>(days: &'a [Day], last_24_hours: &'a Option<Day>, range: Range) -> &'a [Day] {
+    match range {
+        Range::Last24Hours => last_24_hours.as_slice(),
+        _ => &days[..days.len().min(range.len())],
     }
 }
 
@@ -99,42 +151,67 @@ fn of_day(day: &Day, app: Option<&str>) -> (u64, u64) {
 }
 
 pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
-    history.poll();
-    let apps = totals(&history.days);
+    let range = history.range;
+    let days = in_range(&history.days, &history.last_24_hours, range);
+    let apps = totals(days);
     let all: u64 = apps.iter().map(|a| a.1.0 + a.1.1).sum();
 
     let mut reload = false;
-    ui.horizontal(|ui| {
-        let title = RichText::new("Daily data usage (last 30 days)");
-        ui.label(title.variation("wght", 600.0));
-        let everything = format!("All applications ({})", format_bytes(all));
-        let selected = history.app.clone().unwrap_or_else(|| everything.clone());
-        let combo = ComboBox::from_id_salt("history-app")
-            .selected_text(selected)
-            .width(280.0)
+    // As tall as the controls from the start, or the title is centered on a shorter row.
+    let row = vec2(ui.available_width(), 32.0);
+    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+        ui.label(RichText::new("Data usage").variation("wght", 600.0));
+        let combo = ComboBox::from_id_salt("history-range")
+            .selected_text(range.label())
+            // Fits the longest choice, so the row holds still when it changes.
+            .width(136.0)
             .icon(icon::dropdown)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut history.app, None, everything);
-                for (name, (received, sent)) in &apps {
-                    let label = format!("{name} ({})", format_bytes(received + sent));
-                    ui.selectable_value(&mut history.app, Some((*name).to_owned()), label);
+                for choice in [Range::Today, Range::Last24Hours, Range::Week, Range::Month] {
+                    ui.selectable_value(&mut history.range, choice, choice.label());
                 }
             });
         let response = combo
             .response
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         response.widget_info(|| {
-            WidgetInfo::labeled(egui::Role::ComboBox, true, "Application shown in the chart")
+            let label = format!("Period, {}", range.label());
+            WidgetInfo::labeled(egui::Role::ComboBox, true, label)
         });
-        if history.done {
-            reload = ui.button("Refresh").clicked();
-            if let Some(read_at) = history.read_at {
-                ui.small(age(read_at.elapsed().as_secs() / 60));
+        let everything = format!("All applications ({})", format_bytes(all));
+        let selected = history.app.clone().unwrap_or_else(|| everything.clone());
+        // The space given is what a long app name is cut to; `width` alone is only a minimum.
+        let combo = ui.allocate_ui(vec2(240.0, row.y), |ui| {
+            ComboBox::from_id_salt("history-app")
+                .selected_text(selected)
+                .width(240.0)
+                .truncate()
+                .icon(icon::dropdown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut history.app, None, everything);
+                    for (name, (received, sent)) in &apps {
+                        let label = format!("{name} ({})", format_bytes(received + sent));
+                        ui.selectable_value(&mut history.app, Some((*name).to_owned()), label);
+                    }
+                })
+        });
+        let combo = combo.inner;
+        let response = combo
+            .response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response
+            .widget_info(|| WidgetInfo::labeled(egui::Role::ComboBox, true, "Application shown"));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if history.done {
+                reload = ui.button("Refresh").clicked();
+                if let Some(read_at) = history.read_at {
+                    ui.small(age(read_at.elapsed().as_secs() / 60));
+                }
+            } else {
+                ui.small(format!("Read {} of {DAYS} days", history.days.len()));
+                ui.spinner();
             }
-        } else {
-            ui.spinner();
-            ui.small(format!("Read {} of {DAYS} days", history.days.len()));
-        }
+        });
     });
 
     if history.incomplete {
@@ -146,12 +223,23 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
     if let Some(error) = &history.error {
         let message = format!("Windows would not give its usage records: {error}");
         ui.colored_label(ui.visuals().error_fg_color, message);
-    } else if history.days.is_empty() {
+    } else if days.is_empty() {
         ui.label("Reading Windows' usage records...");
-    } else if history.done && all == 0 {
-        ui.label("Windows has no usage records for the last 30 days.");
+    } else if days.len() == range.len() && all == 0 {
+        ui.label("Windows has no usage records for this period.");
     } else {
-        bars(&history.days, history.app.as_deref(), ui);
+        let app = history.app.as_deref();
+        // One bar has nothing to compare with, so a single day shows its numbers instead.
+        if range.len() == 1 {
+            let p = theme::palette(ui.visuals().dark_mode);
+            let (received, sent) = of_day(&days[0], app);
+            ui.horizontal(|ui| {
+                ui.colored_label(p.primary, format!("Download {}", format_bytes(received)));
+                ui.colored_label(p.secondary, format!("Upload {}", format_bytes(sent)));
+            });
+        } else {
+            bars(days, range.len(), app, ui);
+        }
         table(&apps, needle, ui);
     }
     drop(apps);
@@ -160,8 +248,8 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
     }
 }
 
-/// Oldest on the left. Days not read yet leave their place empty.
-fn bars(days: &[Day], app: Option<&str>, ui: &mut Ui) {
+/// Oldest on the left, with room for `slots` days. Days not read yet leave their place empty.
+fn bars(days: &[Day], slots: usize, app: Option<&str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let values: Vec<_> = days.iter().map(|d| of_day(d, app)).collect();
     let top = values.iter().map(|v| v.0 + v.1).max().unwrap_or(0).max(1);
@@ -174,9 +262,9 @@ fn bars(days: &[Day], app: Option<&str>, ui: &mut Ui) {
 
     let size = vec2(ui.available_width(), 90.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let step = rect.width() / DAYS as f32;
+    let step = rect.width() / slots as f32;
     for (back, (day, &(received, sent))) in days.iter().zip(&values).enumerate() {
-        let left = rect.left() + step * (DAYS - 1 - back) as f32;
+        let left = rect.left() + step * (slots - 1 - back) as f32;
         let slot = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(step, rect.height()));
         // A day with any use keeps a visible sliver.
         let height = if received + sent == 0 {
@@ -250,5 +338,28 @@ mod tests {
         assert_eq!(totals(&days), [("a", (11, 3)), ("b", (5, 0))]);
         assert_eq!(of_day(&days[0], None), (6, 1));
         assert_eq!(of_day(&days[1], Some("b")), (0, 0));
+    }
+
+    #[test]
+    fn a_range_holds_its_own_days_even_while_loading() {
+        let day = |day| Day {
+            month: 1,
+            day,
+            apps: HashMap::new(),
+        };
+        let dates = |read: u16, recent: &Option<Day>, range| -> Vec<u16> {
+            let days: Vec<Day> = (0..read).map(|back| day(30 - back)).collect();
+            in_range(&days, recent, range)
+                .iter()
+                .map(|d| d.day)
+                .collect()
+        };
+        assert_eq!(dates(30, &None, Range::Today), [30]);
+        assert_eq!(dates(30, &Some(day(99)), Range::Last24Hours), [99]);
+        assert_eq!(dates(30, &None, Range::Week), [30, 29, 28, 27, 26, 25, 24]);
+        assert_eq!(dates(30, &None, Range::Month).len(), 30);
+        assert_eq!(dates(2, &None, Range::Week), [30, 29]);
+        assert!(dates(0, &None, Range::Today).is_empty());
+        assert!(dates(30, &None, Range::Last24Hours).is_empty());
     }
 }

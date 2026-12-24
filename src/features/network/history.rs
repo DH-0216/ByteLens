@@ -2,12 +2,15 @@
 //! and includes time when ByteLens was closed.
 
 use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Foundation::DateTime;
 use windows::Networking::Connectivity::{NetworkInformation, NetworkUsageStates, TriStates};
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows_sys::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime,
 };
@@ -21,6 +24,14 @@ pub struct Day {
     pub day: u16,
     /// (received, sent) per app name.
     pub apps: HashMap<String, (u64, u64)>,
+}
+
+pub enum Part {
+    /// From the PC's last power-on up to now, under today's date.
+    SinceTurnedOn(Day),
+    Day(Day),
+    /// The 24 hours up to now, under today's date.
+    Last24Hours(Day),
 }
 
 fn ticks(time: &SYSTEMTIME) -> u64 {
@@ -58,6 +69,44 @@ fn midnight(today: &SYSTEMTIME, back: i64) -> (SYSTEMTIME, DateTime) {
     (local, start)
 }
 
+/// When the PC was last powered on. Windows' own uptime will not do: with Fast Startup, a shut
+/// down PC wakes a saved Windows, and the uptime carries on. The event log has every power-on.
+fn turned_on() -> Option<DateTime> {
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let query = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and EventID=27]]";
+    // The full path: this can run as admin, so it must not pick up another wevtutil.
+    let tool = PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\wevtutil.exe");
+    let output = Command::new(tool)
+        .args(["qe", "System", "/c:1", "/rd:true", "/f:xml"])
+        .arg(format!("/q:{query}"))
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
+    event_time(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The UTC time of an event, from `SystemTime='2026-12-23T08:12:14.5Z'` in its XML.
+fn event_time(xml: &str) -> Option<DateTime> {
+    let (_, time) = xml.split_once("SystemTime=")?;
+    let mut numbers = time
+        .get(1..20)?
+        .split(['-', 'T', ':'])
+        .map(|n| n.parse::<u16>().ok());
+    let mut next = || numbers.next().flatten();
+    let time = ticks(&SYSTEMTIME {
+        wYear: next()?,
+        wMonth: next()?,
+        wDay: next()?,
+        wHour: next()?,
+        wMinute: next()?,
+        wSecond: next()?,
+        ..SYSTEMTIME::default()
+    });
+    (time != 0).then_some(DateTime {
+        UniversalTime: time as i64,
+    })
+}
+
 /// The file name of a path, or the id itself. Windows gives no id for some traffic.
 fn app_name(id: &str) -> &str {
     match id.rsplit('\\').next() {
@@ -67,9 +116,11 @@ fn app_name(id: &str) -> &str {
 }
 
 /// Hands the last [`DAYS`] days to `publish`, newest first, summed over every saved network.
-/// A full load takes several seconds, so each day is shown as soon as it is read.
+/// The time since power-on comes first and the last 24 hours follow today. Both need a query
+/// of their own: they can span several dates.
+/// A full load can take half a minute, so each part is shown as soon as it is read.
 /// Returns true if some network could not be read, so the totals may be low.
-pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Day)) -> windows::core::Result<bool> {
+pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Part)) -> windows::core::Result<bool> {
     let profiles: Vec<_> = NetworkInformation::GetConnectionProfiles()?
         .into_iter()
         .collect();
@@ -78,19 +129,37 @@ pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Day)) -> windows::core::Result
         Shared: TriStates::DoNotCare,
     };
     let mut today = SYSTEMTIME::default();
-    // SAFETY: writes the current time.
-    unsafe { GetLocalTime(&mut today) };
+    let mut now = SYSTEMTIME::default();
+    // SAFETY: both write the current time, the second in UTC.
+    unsafe {
+        GetLocalTime(&mut today);
+        GetSystemTime(&mut now);
+    }
+    let now = ticks(&now) as i64;
+    let at = |time| DateTime {
+        UniversalTime: time,
+    };
+    let mut parts: Vec<_> = (0..DAYS as i64)
+        .map(|back| {
+            let (date, start) = midnight(&today, back);
+            let (_, end) = midnight(&today, back - 1);
+            (Part::Day as fn(Day) -> Part, date, start, end)
+        })
+        .collect();
+    let last_24_hours = (Part::Last24Hours as _, today, at(now - DAY as i64), at(now));
+    parts.insert(1, last_24_hours);
+    if let Some(start) = turned_on() {
+        parts.insert(0, (Part::SinceTurnedOn as _, today, start, at(now)));
+    }
 
     // The same program can be recorded with different capitals; the first spelling wins.
     let mut spellings: HashMap<String, String> = HashMap::new();
     let mut failure = None;
     let mut answered = false;
-    for back in 0..DAYS as i64 {
+    for (part, date, start, end) in parts {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let (date, start) = midnight(&today, back);
-        let (_, end) = midnight(&today, back - 1);
         let mut apps: HashMap<String, (u64, u64)> = HashMap::new();
         // Start every network's query before waiting: they take about 50 ms each.
         let queries: Vec<_> = profiles
@@ -121,14 +190,14 @@ pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Day)) -> windows::core::Result
         if let Some(e) = &failure
             && !answered
         {
-            // Not one network answered for the newest day: the rest will not either.
+            // Not one network answered the first query: the rest will not either.
             return Err(e.clone());
         }
-        publish(Day {
+        publish(part(Day {
             month: date.wMonth,
             day: date.wDay,
             apps,
-        });
+        }));
     }
     Ok(failure.is_some())
 }
@@ -145,6 +214,21 @@ mod tests {
         );
         assert_eq!(app_name("Microsoft.App_8wekyb"), "Microsoft.App_8wekyb");
         assert_eq!(app_name(""), "Other");
+    }
+
+    #[test]
+    fn event_times_are_read_from_xml() {
+        let time = |xml| event_time(xml).map(|t| t.UniversalTime);
+        let day = 24 * 60 * 60 * 10_000_000;
+        // 1601 is where Windows file times start.
+        let xml = "<TimeCreated SystemTime='1601-01-02T00:00:01.5000000Z'/>";
+        assert_eq!(time(xml), Some(day + 10_000_000));
+        assert_eq!(
+            time("<TimeCreated SystemTime='2026-13-45T00:00:00Z'/>"),
+            None
+        );
+        assert_eq!(time("SystemTime='2026"), None);
+        assert_eq!(time(""), None);
     }
 
     #[test]
@@ -171,7 +255,14 @@ mod tests {
     fn reads_windows_records() {
         let started = std::time::Instant::now();
         let days = std::cell::RefCell::new(Vec::new());
-        load(&AtomicBool::new(false), &|day| days.borrow_mut().push(day)).unwrap();
+        load(&AtomicBool::new(false), &|part| match part {
+            Part::Day(day) => days.borrow_mut().push(day),
+            Part::SinceTurnedOn(day) | Part::Last24Hours(day) => {
+                let bytes: u64 = day.apps.values().map(|a| a.0 + a.1).sum();
+                println!("since power-on, then last 24 hours: {bytes} bytes");
+            }
+        })
+        .unwrap();
         let days = days.into_inner();
         let mut apps: HashMap<&str, u64> = HashMap::new();
         for (name, (received, sent)) in days.iter().flat_map(|d| &d.apps) {

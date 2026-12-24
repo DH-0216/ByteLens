@@ -13,9 +13,10 @@ pub fn stat_card(ui: &mut Ui, label: &str, value: &str, note: &str, color: Optio
         let value = value
             .variation("wght", 600.0)
             .color(color.unwrap_or(p.on_surface));
-        // A long app name is cut off rather than making one card taller than the rest.
+        // Long text is cut off rather than making one card taller than the rest.
         ui.add(Label::new(value).truncate());
-        ui.label(RichText::new(note).small().color(p.on_surface_variant));
+        let note = RichText::new(note).small().color(p.on_surface_variant);
+        ui.add(Label::new(note).truncate());
     });
 }
 

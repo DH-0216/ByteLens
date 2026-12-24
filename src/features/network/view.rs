@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{
-    self, Align, Button, Color32, Label, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui,
-    WidgetInfo, pos2,
+    self, Align, Button, Color32, ComboBox, Label, Layout, RichText, ScrollArea, Sense, Shape,
+    Stroke, Ui, WidgetInfo, pos2,
 };
 
 use super::history_view;
 use super::model::{Adapter, Connection};
-use super::state::{Data, HISTORY, NetworkState, Tab};
+use super::state::{Data, HISTORY, NetworkState, Since, Tab};
 use super::traffic;
 use crate::core::format::{format_bytes, format_count};
 use crate::ui::theme;
@@ -18,6 +18,8 @@ use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::stat_card::{card, stat_card};
 
 pub(super) const ROW: f32 = 32.0;
+/// Height of the total card's title, which is also a dropdown.
+const TITLE: f32 = 14.0;
 
 /// Bytes per second, in the same units as file sizes.
 fn format_speed(bytes_per_second: f64) -> String {
@@ -25,6 +27,7 @@ fn format_speed(bytes_per_second: f64) -> String {
 }
 
 pub fn page(state: &mut NetworkState, ui: &mut Ui) {
+    state.history.poll();
     let data = state.data.clone();
     let data = data.lock().unwrap_or_else(|e| e.into_inner());
     if !data.ready {
@@ -35,7 +38,7 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
 
-    cards(&data, ui);
+    cards(&data, &mut state.since, state.history.before_start(), ui);
     ui.add_space(8.0);
     // The live chart gives its room to the history, which has its own.
     if state.tab != Tab::History {
@@ -111,10 +114,60 @@ fn history_tab(ui: &mut Ui, tab: &mut Tab) {
     }
 }
 
-fn cards(data: &Data, ui: &mut Ui) {
+/// A card of one download and one upload figure under a title. As tall as a [`stat_card`].
+fn pair_card(ui: &mut Ui, title: impl FnOnce(&mut Ui) -> (String, String)) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let received: u64 = data.adapters.iter().map(|a| a.received).sum();
-    let sent: u64 = data.adapters.iter().map(|a| a.sent).sum();
+    card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (down, up) = title(ui);
+        for (name, value, color) in [("Download", down, p.primary), ("Upload", up, p.secondary)] {
+            let row = egui::vec2(ui.available_width(), 21.4);
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                ui.label(RichText::new(name).small().color(p.on_surface_variant));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let value = RichText::new(value).monospace().size(15.0);
+                    ui.label(value.variation("wght", 600.0).color(color));
+                });
+            });
+        }
+    });
+}
+
+/// The card's title as a dropdown, drawn like the plain titles of the cards beside it.
+fn since_picker(since: &mut Since, ui: &mut Ui) {
+    let row = egui::vec2(ui.available_width(), TITLE);
+    ui.allocate_ui(row, |ui| {
+        ui.spacing_mut().interact_size.y = TITLE;
+        ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        // Hover and keyboard focus still show, drawn past the text without taking up space.
+        for state in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+            state.expansion = 5.0;
+        }
+        let response = ComboBox::from_id_salt("used-since")
+            .selected_text(RichText::new(since.label()).small())
+            .width(row.x)
+            .icon(icon::dropdown)
+            .show_ui(ui, |ui| {
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
+                for choice in [Since::PcStart, Since::AppStart, Since::Connection] {
+                    ui.selectable_value(since, choice, choice.label());
+                }
+            })
+            .response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            let label = format!("Data used, {}", since.label());
+            WidgetInfo::labeled(egui::Role::ComboBox, true, label)
+        });
+    });
+}
+
+/// `before_start` is the data used from power-on until ByteLens started, or a message.
+fn cards(data: &Data, since: &mut Since, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
+    let p = theme::palette(ui.visuals().dark_mode);
     let established: Vec<&Connection> = data
         .connections
         .iter()
@@ -130,20 +183,21 @@ fn cards(data: &Data, ui: &mut Ui) {
     let (down, up) = data.speeds.back().copied().unwrap_or_default();
 
     ui.columns(4, |columns| {
-        stat_card(
-            &mut columns[0],
-            "Download speed",
-            &format_speed(down),
-            &format!("{} since Windows started", format_bytes(received)),
-            Some(p.primary),
-        );
-        stat_card(
-            &mut columns[1],
-            "Upload speed",
-            &format_speed(up),
-            &format!("{} since Windows started", format_bytes(sent)),
-            Some(p.secondary),
-        );
+        pair_card(&mut columns[0], |ui| {
+            since_picker(since, ui);
+            match data.used(*since, before_start) {
+                Ok((down, up)) => (format_bytes(down), format_bytes(up)),
+                Err(message) => (message.to_owned(), message.to_owned()),
+            }
+        });
+        pair_card(&mut columns[1], |ui| {
+            ui.label(
+                RichText::new("Speed now")
+                    .small()
+                    .color(p.on_surface_variant),
+            );
+            (format_speed(down), format_speed(up))
+        });
         stat_card(
             &mut columns[2],
             "Active connections",
@@ -268,7 +322,13 @@ fn usage(ui: &mut Ui, widths: [f32; 2], counting: bool, bytes: Option<&(u64, u64
 
 /// One line of the Connections table.
 enum Row<'a> {
-    App(&'a str, usize, bool),
+    App {
+        name: &'a str,
+        processes: usize,
+        connections: usize,
+        established: usize,
+        open: bool,
+    },
     Connection(&'a Connection),
 }
 
@@ -282,7 +342,17 @@ fn grouped<'a>(found: &[&'a Connection], expanded: &BTreeSet<String>) -> Vec<Row
     let mut rows = Vec::new();
     for ((_, app), connections) in apps {
         let open = expanded.contains(app);
-        rows.push(Row::App(app, connections.len(), open));
+        let processes: BTreeSet<u32> = connections.iter().map(|c| c.pid).collect();
+        rows.push(Row::App {
+            name: app,
+            processes: processes.len(),
+            connections: connections.len(),
+            established: connections
+                .iter()
+                .filter(|c| c.state == "Established")
+                .count(),
+            open,
+        });
         if open {
             rows.extend(connections.into_iter().map(Row::Connection));
         }
@@ -315,57 +385,81 @@ fn toggle(ui: &mut Ui, app: &str, open: bool) -> bool {
 
 fn connections(data: &Data, found: &[&Connection], expanded: &mut BTreeSet<String>, ui: &mut Ui) {
     let lines = grouped(found, expanded);
-    // The address and state columns say nothing until an app is open, so they are not drawn.
+    // The addresses say nothing until an app is open, so their column is not drawn.
     let open = lines.iter().any(|line| matches!(line, Row::Connection(_)));
-    let [app, remote, local, status, down, up] = if open {
+    let [app, pid, remote, local, status, down, up] = if open {
         header(
             ui,
             [
-                ("Application", 0.22),
-                ("Connected to", 0.27),
-                ("Local address", 0.21),
-                ("State", 0.12),
-                ("Download", 0.09),
-                ("Upload", 0.09),
+                ("Application", 0.19),
+                ("Process ID", 0.135),
+                ("Connected to", 0.135),
+                ("Local address", 0.135),
+                ("State", 0.135),
+                ("Download", 0.135),
+                ("Upload", 0.135),
             ],
         )
     } else {
-        let [app, count, down, up] = header(
+        let [app, processes, count, established, down, up] = header(
             ui,
             [
-                ("Application", 0.4),
-                ("Connections", 0.3),
+                ("Application", 0.25),
+                ("Processes", 0.15),
+                ("Connections", 0.15),
+                ("Established", 0.15),
                 ("Download", 0.15),
                 ("Upload", 0.15),
             ],
         );
-        [app, count, 0.0, 0.0, down, up]
+        [app, processes, count, 0.0, established, down, up]
+    };
+    // With an app open, the headers describe its connections, so an app's counts name themselves.
+    let counted = |count: usize, one: &str, many: &str| {
+        let noun = if count == 1 { one } else { many };
+        RichText::new(if open {
+            format!("{count} {noun}")
+        } else {
+            count.to_string()
+        })
+        .small()
     };
     rows(ui, lines.len(), |ui, i| match lines[i] {
-        Row::App(name, count, expanded_now) => {
+        Row::App {
+            name,
+            processes,
+            connections,
+            established,
+            open: expanded_now,
+        } => {
             cell(ui, app, ROW, |ui| {
                 if toggle(ui, name, expanded_now) && !expanded.remove(name) {
                     expanded.insert(name.to_owned());
                 }
             });
-            let noun = if count == 1 {
-                "connection"
-            } else {
-                "connections"
-            };
-            text(ui, remote, RichText::new(format!("{count} {noun}")).small());
-            // Keeps Download and Upload in their columns beside open apps.
+            text(ui, pid, counted(processes, "process", "processes"));
+            text(
+                ui,
+                remote,
+                counted(connections, "connection", "connections"),
+            );
+            // Keeps the later columns in place beside open apps.
             if open {
                 text(ui, local, "");
-                text(ui, status, "");
             }
+            text(
+                ui,
+                status,
+                counted(established, "established", "established"),
+            );
             usage(ui, [down, up], data.counting, data.app_bytes.get(name));
         }
         Row::Connection(c) => {
             cell(ui, app, ROW, |ui| {
                 ui.add_space(22.0);
-                ui.add(Label::new(RichText::new(format!("Process {}", c.pid)).small()).truncate());
+                ui.add(Label::new(RichText::new(&c.app).small()).truncate());
             });
+            text(ui, pid, mono(c.pid));
             text(ui, remote, mono(c.remote));
             text(ui, local, mono(c.local));
             text(ui, status, RichText::new(c.state).small());
@@ -459,30 +553,39 @@ mod tests {
 
     #[test]
     fn connections_group_under_one_row_per_app() {
-        let connection = |app: &str| Connection {
-            pid: 1,
+        let connection = |pid, app: &str, state| Connection {
+            pid,
             app: app.to_owned(),
             local: ([10, 0, 0, 1], 1).into(),
             remote: ([1, 1, 1, 1], 443).into(),
-            state: "Established",
+            state,
         };
         let all = [
-            connection("b.exe"),
-            connection("A.exe"),
-            connection("b.exe"),
+            connection(1, "b.exe", "Established"),
+            connection(2, "A.exe", "Established"),
+            connection(3, "b.exe", "Closing"),
         ];
         let found: Vec<&Connection> = all.iter().collect();
         let shape = |expanded: &BTreeSet<String>| -> Vec<String> {
             grouped(&found, expanded)
                 .iter()
                 .map(|row| match row {
-                    Row::App(name, count, _) => format!("{name} {count}"),
+                    Row::App {
+                        name,
+                        processes,
+                        connections,
+                        established,
+                        ..
+                    } => format!("{name} {processes} {connections} {established}"),
                     Row::Connection(c) => format!("- {}", c.app),
                 })
                 .collect()
         };
-        assert_eq!(shape(&BTreeSet::new()), ["A.exe 1", "b.exe 2"]);
+        assert_eq!(shape(&BTreeSet::new()), ["A.exe 1 1 1", "b.exe 2 2 1"]);
         let open = BTreeSet::from(["b.exe".to_owned()]);
-        assert_eq!(shape(&open), ["A.exe 1", "b.exe 2", "- b.exe", "- b.exe"]);
+        assert_eq!(
+            shape(&open),
+            ["A.exe 1 1 1", "b.exe 2 2 1", "- b.exe", "- b.exe"]
+        );
     }
 }

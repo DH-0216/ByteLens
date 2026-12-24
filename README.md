@@ -51,9 +51,9 @@ The screenshots use sample data.
 
 - Live download and upload speeds.
 - Active connections, grouped by app.
-- Data used by each app.
+- Data used by each app, and in total since the PC or ByteLens started, or on this connection.
 - Network adapters and their totals.
-- Daily data use for the last 30 days, taken from the records Windows keeps.
+- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps.
 
 **Settings**
 
