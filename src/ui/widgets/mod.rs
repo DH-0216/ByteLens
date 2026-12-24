@@ -3,6 +3,7 @@
 pub mod banner;
 pub mod data_table;
 pub mod icon;
+pub mod ring;
 pub mod search;
 pub mod size_bar;
 pub mod stat_card;

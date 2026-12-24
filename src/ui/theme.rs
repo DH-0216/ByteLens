@@ -30,6 +30,9 @@ pub struct Palette {
     pub outline_variant: Color32,
     pub tertiary: Color32,
     pub error: Color32,
+    /// The ring of a drive with enough free space, and of one that is almost full.
+    pub roomy: Color32,
+    pub full: Color32,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -52,6 +55,8 @@ pub const DARK: Palette = Palette {
     outline_variant: hex(0x3D494C),
     tertiary: hex(0xFFB873),
     error: hex(0xFFB4AB),
+    roomy: hex(0x4ADE80),
+    full: hex(0xFF6B6B),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -70,6 +75,8 @@ pub const LIGHT: Palette = Palette {
     outline_variant: hex(0xBCC9CD),
     tertiary: hex(0x8C5000),
     error: hex(0xBA1A1A),
+    roomy: hex(0x15803D),
+    full: hex(0xBA1A1A),
 };
 
 pub fn palette(dark: bool) -> &'static Palette {
