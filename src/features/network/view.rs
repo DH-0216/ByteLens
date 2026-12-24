@@ -79,6 +79,12 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         Tab::Adapters => adapters(&data.adapters, ui),
         Tab::History => history_view::page(&mut state.history, &needle, ui),
     });
+    // Sits in the strip beside the GitHub icon, so the table loses no height.
+    if data.counting && matches!(state.tab, Tab::Connections | Tab::ByApp) {
+        let p = theme::palette(ui.visuals().dark_mode);
+        let note = RichText::new("App data counted since ByteLens started").small();
+        ui.label(note.color(p.on_surface_variant));
+    }
 }
 
 /// The History tab, shown as a clock icon.
@@ -128,14 +134,14 @@ fn cards(data: &Data, ui: &mut Ui) {
             &mut columns[0],
             "Download speed",
             &format_speed(down),
-            &format!("{} total since startup", format_bytes(received)),
+            &format!("{} since Windows started", format_bytes(received)),
             Some(p.primary),
         );
         stat_card(
             &mut columns[1],
             "Upload speed",
             &format_speed(up),
-            &format!("{} total since startup", format_bytes(sent)),
+            &format!("{} since Windows started", format_bytes(sent)),
             Some(p.secondary),
         );
         stat_card(
