@@ -18,7 +18,7 @@ A Windows desktop app that shows where your disk space and network data go.
 
 [Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
 
-<img src="assets/screenshots/drives.png" alt="Disk page: space used, health, temperature and speed test results for each drive" width="900">
+<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: a card for each drive with its free space, health, temperature and speed test results" width="900">
 
 </div>
 
@@ -36,12 +36,15 @@ The screenshots use sample data.
 | --- | --- |
 | ![Disk scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
 | **30-day history** | **Settings** |
-| ![Network history: a bar for each of the last 30 days and totals for each app](assets/screenshots/history.png) | ![Settings page: theme, startup, tray, scan defaults and updates](assets/screenshots/settings.png) |
+| ![Network history: a bar for each of the last 30 days and totals for each app](assets/screenshots/history.png) | ![Settings page: dark or light mode, a preview of each theme, startup, tray and scan defaults](assets/screenshots/settings.png) |
+| **Acrylic theme, light mode** | **Mica theme, dark mode** |
+| ![Disk page in the Acrylic theme and light mode: the colors behind the window show through](assets/screenshots/acrylic-light.png) | ![Disk page in the Mica theme and dark mode](assets/screenshots/mica-dark.png) |
 
 ## Features
 
 **Disk**
 
+- See the used and free space of each drive, with a warning when less than 10% is free.
 - Scan a drive or folder and list the files at or above a minimum size.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
@@ -59,7 +62,8 @@ The screenshots use sample data.
 
 **Settings**
 
-- Dark, light or system mode, with a solid, Mica or Acrylic theme. Mica and Acrylic need Windows 11 version 22H2 or newer.
+- Dark, light or system mode.
+- Solid, Mica or Acrylic theme, each with a small preview. Mica and Acrylic need Windows 11 version 22H2 or newer.
 - Start with Windows.
 - Keep running in the system tray when the window is closed.
 - Default minimum file size.
