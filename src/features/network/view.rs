@@ -53,12 +53,15 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         // Right to left, so the first item added is the rightmost.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             history_tab(ui, &mut state.tab);
-            // Only these two tabs show data used, so only they report why it is missing.
-            if matches!(state.tab, Tab::Connections | Tab::ByApp)
-                && let Some(error) = state.counting_problem()
-            {
-                let error = RichText::new(error).color(ui.visuals().error_fg_color);
-                ui.add(Label::new(error).truncate());
+            // Only these two tabs show data used per app, so only they say what it covers.
+            if matches!(state.tab, Tab::Connections | Tab::ByApp) {
+                if let Some(error) = state.counting_problem() {
+                    let error = RichText::new(error).color(ui.visuals().error_fg_color);
+                    ui.add(Label::new(error).truncate());
+                } else if data.counting {
+                    let note = RichText::new("App data counted since ByteLens started").small();
+                    ui.add(Label::new(note).truncate());
+                }
             }
         });
     });
@@ -128,14 +131,14 @@ fn cards(data: &Data, ui: &mut Ui) {
             &mut columns[0],
             "Download speed",
             &format_speed(down),
-            &format!("{} total since startup", format_bytes(received)),
+            &format!("{} since Windows started", format_bytes(received)),
             Some(p.primary),
         );
         stat_card(
             &mut columns[1],
             "Upload speed",
             &format_speed(up),
-            &format!("{} total since startup", format_bytes(sent)),
+            &format!("{} since Windows started", format_bytes(sent)),
             Some(p.secondary),
         );
         stat_card(
