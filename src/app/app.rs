@@ -1,10 +1,11 @@
 //! Main window: sidebar, header and the active page.
 
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Sense};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{registry, tray, update_window};
-use crate::core::settings::{Settings, Shared};
-use crate::core::{instance, shell, startup, update};
+use crate::core::settings::{Backdrop, Settings, Shared};
+use crate::core::{glass, instance, shell, startup, update};
 use crate::feature::Feature;
 use crate::ui::theme;
 use crate::ui::widgets::icon::{self, Icon};
@@ -17,6 +18,10 @@ pub struct MyApp {
     tray: Option<tray_icon::TrayIcon>,
     /// Hide the window once it has opened: Windows started ByteLens, not the user.
     start_hidden: bool,
+    backdrop: Backdrop,
+    /// What the glass was last set for: the backdrop, dark mode, and the Windows theme, as
+    /// winit resets the title bar when that changes.
+    glass_for: Option<(Backdrop, bool, Option<egui::Theme>)>,
 }
 
 impl MyApp {
@@ -40,6 +45,31 @@ impl MyApp {
             updater,
             tray: None,
             start_hidden,
+            backdrop: Backdrop::Solid,
+            glass_for: None,
+        }
+    }
+
+    /// Matches the window to the chosen theme when that changes.
+    fn sync_glass(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let dark = ctx.theme() == egui::Theme::Dark;
+        let system = ctx.input(|i| i.raw.system_theme);
+        let chosen = self.settings.borrow().backdrop;
+        let wanted = Some((chosen, dark, system));
+        if self.glass_for == wanted {
+            return;
+        }
+        self.glass_for = wanted;
+        self.backdrop = if glass::supported() {
+            chosen
+        } else {
+            Backdrop::Solid
+        };
+        theme::set_backdrop(ctx, self.backdrop);
+        if let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(window) = handle.as_raw()
+        {
+            glass::apply(window.hwnd.get() as _, self.backdrop, dark);
         }
     }
 
@@ -92,8 +122,9 @@ impl MyApp {
 }
 
 impl eframe::App for MyApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.sync_tray(ctx);
+        self.sync_glass(ctx, frame);
         self.updater.borrow_mut().poll();
         let closing = ctx.input(|i| i.viewport().close_requested()) && !tray::quitting();
         // Without the icon there would be no way back to a hidden window.
@@ -106,14 +137,20 @@ impl eframe::App for MyApp {
         self.start_hidden = false;
     }
 
+    /// Clear, so the Windows glass shows through the panels.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let p = theme::palette(ui.visuals().dark_mode);
+        let fills = theme::fills(ui.visuals().dark_mode, self.backdrop);
         let last = self.features.len() - 1;
 
         egui::Panel::left("sidebar")
             .exact_size(220.0)
             .resizable(false)
-            .frame(Frame::new().fill(p.container_lowest).inner_margin(16))
+            .frame(Frame::new().fill(fills.sidebar).inner_margin(16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(24.0), Sense::hover());
@@ -142,7 +179,7 @@ impl eframe::App for MyApp {
             .exact_size(64.0)
             .frame(
                 Frame::new()
-                    .fill(p.container_lowest)
+                    .fill(fills.page)
                     // Right matches the sidebar's padding on the far left.
                     .inner_margin(Margin {
                         left: 24,
@@ -165,7 +202,7 @@ impl eframe::App for MyApp {
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(p.container_lowest)
+                    .fill(fills.page)
                     // The deeper bottom margin is the strip the GitHub icon sits in.
                     .inner_margin(Margin {
                         left: 24,

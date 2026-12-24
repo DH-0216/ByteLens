@@ -29,6 +29,8 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([1000.0, 640.0])
+            // For the glass themes. The other colors cover it completely.
+            .with_transparent(true)
             // Title bar and taskbar; the .exe file icon comes from build.rs.
             .with_icon(icon()),
         ..Default::default()

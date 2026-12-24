@@ -24,7 +24,7 @@ pub fn stat_card(ui: &mut Ui, label: &str, value: &str, note: &str, color: Optio
 pub fn card(ui: &Ui) -> Frame {
     let p = theme::palette(ui.visuals().dark_mode);
     Frame::new()
-        .fill(p.container_low)
+        .fill(ui.visuals().faint_bg_color)
         .stroke(Stroke::new(1.0, p.outline_variant))
         .corner_radius(12)
         .inner_margin(16)

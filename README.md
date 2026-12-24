@@ -46,7 +46,7 @@ The screenshots use sample data.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.
-- For NVMe disks: total data read and written, power cycles, unsafe shutdowns, spare blocks and data errors.
+- Total data read and written, power cycles, unsafe shutdowns, spare blocks (NVMe) and data errors, where the disk and its USB adapter report them.
 - Read and write speed test, with the four default tests of CrystalDiskMark.
 
 **Network**
@@ -59,7 +59,7 @@ The screenshots use sample data.
 
 **Settings**
 
-- Dark, light or system theme.
+- Dark, light or system mode, with a solid, Mica or Acrylic theme. Mica and Acrylic need Windows 11 version 22H2 or newer.
 - Start with Windows.
 - Keep running in the system tray when the window is closed.
 - Default minimum file size.
@@ -96,3 +96,11 @@ cargo test
 ```
 
 Some tests are skipped by default because they read this computer's usage records, or need administrator rights and internet access. Each one has a comment that says how to run it.
+
+## License
+
+Copyright (C) 2026 Dulaj Hashmika
+
+ByteLens is free software under the [GNU General Public License version 3](LICENSE). You may use, change and share it. If you distribute a changed version, you must share its source code under the same license. It comes with no warranty.
+
+The fonts and libraries in ByteLens keep their own licenses. They are listed in `THIRD-PARTY-LICENSES.txt`, which is installed next to `bytelens.exe`.

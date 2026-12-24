@@ -8,7 +8,7 @@ use eframe::egui::{
     epaint::text::{FontTweak, VariationCoords},
 };
 
-use crate::core::settings::ThemeChoice;
+use crate::core::settings::{Backdrop, ThemeChoice};
 use crate::ui::widgets::icon;
 
 pub struct Palette {
@@ -30,6 +30,9 @@ pub struct Palette {
     pub outline_variant: Color32,
     pub tertiary: Color32,
     pub error: Color32,
+    /// The ring of a drive with enough free space, and of one that is almost full.
+    pub roomy: Color32,
+    pub full: Color32,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -52,6 +55,8 @@ pub const DARK: Palette = Palette {
     outline_variant: hex(0x3D494C),
     tertiary: hex(0xFFB873),
     error: hex(0xFFB4AB),
+    roomy: hex(0x4ADE80),
+    full: hex(0xFF6B6B),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -70,10 +75,50 @@ pub const LIGHT: Palette = Palette {
     outline_variant: hex(0xBCC9CD),
     tertiary: hex(0x8C5000),
     error: hex(0xBA1A1A),
+    roomy: hex(0x15803D),
+    full: hex(0xBA1A1A),
 };
 
 pub fn palette(dark: bool) -> &'static Palette {
     if dark { &DARK } else { &LIGHT }
+}
+
+/// Colors of the large surfaces, see-through where Windows draws glass behind them.
+pub struct Fills {
+    pub sidebar: Color32,
+    pub page: Color32,
+    pub card: Color32,
+}
+
+pub fn fills(dark: bool, backdrop: Backdrop) -> Fills {
+    let p = palette(dark);
+    // Enough color to keep text readable over any wallpaper, which a test checks.
+    let (sidebar, page, card) = match (backdrop, dark) {
+        (Backdrop::Solid, _) => (1.0, 1.0, 1.0),
+        (Backdrop::Mica, _) => (0.2, 0.45, 0.65),
+        (Backdrop::Acrylic, true) => (0.5, 0.65, 0.7),
+        (Backdrop::Acrylic, false) => (0.3, 0.7, 0.6),
+    };
+    Fills {
+        sidebar: p.container_lowest.gamma_multiply(sidebar),
+        page: p.container_lowest.gamma_multiply(page),
+        card: p.container_low.gamma_multiply(card),
+    }
+}
+
+pub fn set_backdrop(ctx: &egui::Context, backdrop: Backdrop) {
+    for theme in [Theme::Dark, Theme::Light] {
+        let fills = fills(theme == Theme::Dark, backdrop);
+        ctx.style_mut_of(theme, |style| {
+            style.visuals.panel_fill = fills.page;
+            style.visuals.faint_bg_color = fills.card;
+            // On glass the fade at the edge of a scroll area shows as a darker strip.
+            style.spacing.scroll.fade.strength = match backdrop {
+                Backdrop::Solid => egui::style::ScrollStyle::default().fade.strength,
+                Backdrop::Mica | Backdrop::Acrylic => 0.0,
+            };
+        });
+    }
 }
 
 pub fn choose(ctx: &egui::Context, choice: ThemeChoice) {
@@ -148,10 +193,8 @@ pub fn apply(ctx: &egui::Context) {
         let p = palette(theme == Theme::Dark);
         ctx.style_mut_of(theme, |style| {
             let v = &mut style.visuals;
-            v.panel_fill = p.container_lowest;
             v.window_fill = p.container;
             v.extreme_bg_color = p.container_lowest;
-            v.faint_bg_color = p.container_low;
             v.hyperlink_color = p.primary;
             v.warn_fg_color = p.tertiary;
             v.error_fg_color = p.error;
@@ -200,18 +243,54 @@ pub fn apply(ctx: &egui::Context) {
             style.animation_time = 0.12;
         });
     }
+    set_backdrop(ctx, Backdrop::Solid);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn amber_text_is_readable() {
-        let luminance = |c: Color32| {
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let [a, b] = [a, b].map(|c| {
             let [r, g, b, _] = egui::Rgba::from(c).to_array();
             0.2126 * r + 0.7152 * g + 0.0722 * b
-        };
+        });
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_on_glass_is_readable() {
+        // The hardest gray to read on. Acrylic was measured over a white and a black screen; Mica
+        // changes less, so its values leave room for other wallpapers.
+        for (backdrop, dark, glass) in [
+            (Backdrop::Acrylic, true, 146),
+            (Backdrop::Acrylic, false, 135),
+            (Backdrop::Mica, true, 60),
+            (Backdrop::Mica, false, 200),
+        ] {
+            let p = palette(dark);
+            let fills = fills(dark, backdrop);
+            let glass = Color32::from_gray(glass);
+            let page = glass.blend(fills.page);
+            let card = page.blend(fills.card);
+            let text = [p.on_surface, p.on_surface_variant];
+            let on = |back, colors: &[Color32]| {
+                for &color in text.iter().chain(colors) {
+                    let ratio = contrast(color, back);
+                    assert!(
+                        ratio >= 4.5,
+                        "{ratio:.2} for {color:?}, {backdrop:?} {dark}"
+                    );
+                }
+            };
+            on(glass.blend(fills.sidebar), &[]);
+            on(page, &[p.error]);
+            on(card, &[p.error, p.full, p.tertiary, p.secondary, p.primary]);
+        }
+    }
+
+    #[test]
+    fn amber_text_is_readable() {
         for p in [&DARK, &LIGHT] {
             for (text, back) in [
                 (p.on_secondary_container, p.secondary_container),
@@ -220,8 +299,7 @@ mod tests {
                 (p.secondary, p.container_high),
                 (p.secondary, p.container_lowest),
             ] {
-                let (a, b) = (luminance(text), luminance(back));
-                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                let ratio = contrast(text, back);
                 assert!(ratio >= 4.5, "{ratio:.2} for {text:?} on {back:?}");
             }
         }

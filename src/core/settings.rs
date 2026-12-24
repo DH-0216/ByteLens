@@ -14,6 +14,28 @@ pub enum ThemeChoice {
     System,
 }
 
+/// What is behind the pages: a plain color, or glass drawn by Windows 11.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Backdrop {
+    Solid,
+    /// Tinted by the wallpaper.
+    Mica,
+    /// Frosted, showing what is behind the window.
+    Acrylic,
+}
+
+impl Backdrop {
+    pub const ALL: [Self; 3] = [Self::Solid, Self::Mica, Self::Acrylic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Backdrop::Solid => "Solid",
+            Backdrop::Mica => "Mica",
+            Backdrop::Acrylic => "Acrylic",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Unit {
     Mb,
@@ -38,6 +60,7 @@ impl Unit {
 
 pub struct Settings {
     pub theme: ThemeChoice,
+    pub backdrop: Backdrop,
     /// Closing the window hides it in the system tray instead of quitting.
     pub tray: bool,
     pub min_size: u64,
@@ -53,6 +76,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::Dark,
+            backdrop: Backdrop::Solid,
             tray: false,
             min_size: 1,
             unit: Unit::Gb,
@@ -119,6 +143,10 @@ impl Settings {
             match line.split_once('=') {
                 Some(("theme", "light")) => settings.theme = ThemeChoice::Light,
                 Some(("theme", "system")) => settings.theme = ThemeChoice::System,
+                Some(("backdrop", name)) => {
+                    let named = Backdrop::ALL.into_iter().find(|b| b.label() == name);
+                    settings.backdrop = named.unwrap_or(settings.backdrop);
+                }
                 Some(("tray", "on")) => settings.tray = true,
                 Some(("min_size", value)) => {
                     settings.min_size = value.parse().unwrap_or(settings.min_size);
@@ -141,7 +169,8 @@ impl Settings {
             ThemeChoice::System => "system",
         };
         let mut text = format!(
-            "theme={theme}\ntray={}\nmin_size={}\nunit={}\n",
+            "theme={theme}\nbackdrop={}\ntray={}\nmin_size={}\nunit={}\n",
+            self.backdrop.label(),
             if self.tray { "on" } else { "off" },
             self.min_size,
             self.unit.label()
@@ -161,6 +190,7 @@ mod tests {
     fn saved_text_reads_back_and_damage_falls_back() {
         let mut settings = Settings {
             theme: ThemeChoice::Light,
+            backdrop: Backdrop::Acrylic,
             tray: true,
             min_size: 2,
             unit: Unit::Gb,
@@ -179,9 +209,11 @@ mod tests {
             (read.theme, read.tray, read.min_size, read.unit),
             (ThemeChoice::Light, true, 2, Unit::Gb)
         );
+        assert_eq!(read.backdrop, Backdrop::Acrylic);
         assert_eq!(read.ignored, [r"C:\a = b"]);
 
-        let damaged = Settings::parse("min_size=lots\nnonsense");
+        let damaged = Settings::parse("min_size=lots\nbackdrop=none\nnonsense");
+        assert_eq!(damaged.backdrop, Backdrop::Solid);
         assert_eq!((damaged.theme, damaged.min_size), (ThemeChoice::Dark, 1));
         assert_eq!(Settings::parse("unit=MB").unit, Unit::Mb);
     }
