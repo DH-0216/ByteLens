@@ -3,15 +3,24 @@
 use std::f32::consts::TAU;
 
 use eframe::egui::{
-    Color32, RichText, Role, Sense, Shape, Stroke, TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo,
-    WidgetText, vec2,
+    Color32, Pos2, RichText, Role, Sense, Shape, Stroke, TextStyle, TextWrapMode, Ui, Vec2,
+    WidgetInfo, WidgetText, vec2,
 };
 
 use crate::ui::theme;
 
+/// Part of a circle, clockwise from the top.
+pub fn arc(center: Pos2, radius: f32, width: f32, fraction: f32, color: Color32) -> Shape {
+    const STEPS: usize = 96;
+    let points = (0..=STEPS).map(|step| {
+        let angle = TAU * fraction * step as f32 / STEPS as f32;
+        center + radius * vec2(angle.sin(), -angle.cos())
+    });
+    Shape::line(points.collect(), Stroke::new(width, color))
+}
+
 pub fn ring(ui: &mut Ui, size: f32, fraction: f32, color: Color32, value: &str, label: &str) {
     const WIDTH: f32 = 10.0;
-    const STEPS: usize = 96;
 
     let p = theme::palette(ui.visuals().dark_mode);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
@@ -19,16 +28,10 @@ pub fn ring(ui: &mut Ui, size: f32, fraction: f32, color: Color32, value: &str, 
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{value} {label}")));
     let center = rect.center();
     let radius = (size - WIDTH) / 2.0;
-    // Clockwise from the top.
-    let arc = |fraction: f32, color| {
-        let points = (0..=STEPS).map(|step| {
-            let angle = TAU * fraction * step as f32 / STEPS as f32;
-            center + radius * vec2(angle.sin(), -angle.cos())
-        });
-        Shape::line(points.collect(), Stroke::new(WIDTH, color))
-    };
-    ui.painter().add(arc(1.0, p.container_high));
-    ui.painter().add(arc(fraction.clamp(0.0, 1.0), color));
+    for (fraction, color) in [(1.0, p.container_high), (fraction.clamp(0.0, 1.0), color)] {
+        ui.painter()
+            .add(arc(center, radius, WIDTH, fraction, color));
+    }
 
     // Small enough for "888.8 GB" to stay clear of the ring.
     let value = RichText::new(value)

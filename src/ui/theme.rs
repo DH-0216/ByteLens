@@ -112,6 +112,11 @@ pub fn set_backdrop(ctx: &egui::Context, backdrop: Backdrop) {
         ctx.style_mut_of(theme, |style| {
             style.visuals.panel_fill = fills.page;
             style.visuals.faint_bg_color = fills.card;
+            // On glass the fade at the edge of a scroll area shows as a darker strip.
+            style.spacing.scroll.fade.strength = match backdrop {
+                Backdrop::Solid => egui::style::ScrollStyle::default().fade.strength,
+                Backdrop::Mica | Backdrop::Acrylic => 0.0,
+            };
         });
     }
 }

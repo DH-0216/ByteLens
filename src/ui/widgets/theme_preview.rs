@@ -1,32 +1,33 @@
 //! A small picture of the window in one theme, to choose it by.
 
 use eframe::egui::{
-    Align2, Color32, Mesh, Rect, Role, Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, pos2,
-    vec2,
+    Align2, Color32, CornerRadius, Mesh, Rect, Role, Sense, Stroke, StrokeKind, TextStyle, Ui,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::core::settings::Backdrop;
 use crate::ui::theme;
+use crate::ui::widgets::ring::arc;
 
 /// Returns true when it is clicked. Drawn in the dark or light mode in use.
 pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
     let dark = ui.visuals().dark_mode;
     let p = theme::palette(dark);
     let name = backdrop.label();
-    let (rect, response) = ui.allocate_exact_size(vec2(152.0, 122.0), Sense::click());
+    // Three fit side by side in the smallest window.
+    let (rect, response) = ui.allocate_exact_size(vec2(220.0, 174.0), Sense::click());
     response
         .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, name));
 
     let painter = ui.painter();
-    let picture = rect.with_max_y(rect.top() + 96.0);
-    let window = picture.shrink2(vec2(16.0, 12.0));
+    let picture = rect.with_max_y(rect.top() + 148.0);
     // A made-up wallpaper, one color in each corner.
     let mut wallpaper = Mesh::default();
     for (corner, color) in [
-        (picture.left_top(), Color32::from_rgb(30, 120, 230)),
-        (picture.right_top(), Color32::from_rgb(150, 70, 210)),
-        (picture.right_bottom(), Color32::from_rgb(240, 120, 90)),
-        (picture.left_bottom(), Color32::from_rgb(20, 175, 155)),
+        (picture.left_top(), Color32::from_rgb(30, 140, 255)),
+        (picture.right_top(), Color32::from_rgb(170, 60, 220)),
+        (picture.right_bottom(), Color32::from_rgb(255, 110, 80)),
+        (picture.left_bottom(), Color32::from_rgb(20, 200, 170)),
     ] {
         wallpaper.colored_vertex(corner, color);
     }
@@ -34,42 +35,120 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
     wallpaper.add_triangle(0, 2, 3);
     painter.add(wallpaper);
 
-    // What Windows draws behind the window: Mica hides the wallpaper, Acrylic lets it through.
-    let glass = if dark {
-        Color32::from_gray(26)
-    } else {
-        Color32::from_gray(240)
+    // The Disk page in its real measures, scaled down: 1280 x 800 below a title bar of 30.
+    const SCALE: f32 = 0.154;
+    let page_top = picture.min + vec2(11.4, 15.0);
+    let at = |x: f32, y: f32, width: f32, height: f32| {
+        Rect::from_min_size(page_top + vec2(x, y) * SCALE, vec2(width, height) * SCALE)
     };
-    let glass = match backdrop {
-        Backdrop::Acrylic => glass.gamma_multiply(0.2),
-        Backdrop::Mica => glass.gamma_multiply(0.93),
-        Backdrop::Solid => Color32::TRANSPARENT,
+    let fill = |x: f32, y: f32, width: f32, height: f32, color| {
+        painter.rect_filled(at(x, y, width, height), 1.5, color);
     };
-    painter.rect_filled(window, 0, glass);
+
+    // What Windows draws behind the window, matched to captures of the real one: Mica hides the
+    // wallpaper, Acrylic lets it through.
+    let (gray, strength) = match (backdrop, dark) {
+        (Backdrop::Solid, true) => (32, 1.0),
+        (Backdrop::Solid, false) => (243, 1.0),
+        (Backdrop::Mica, true) => (12, 0.96),
+        (Backdrop::Mica, false) => (228, 0.92),
+        (Backdrop::Acrylic, true) => (0, 0.13),
+        (Backdrop::Acrylic, false) => (255, 0.45),
+    };
+    let window = at(0.0, -30.0, 1280.0, 830.0);
+    painter.rect_filled(window, 2, Color32::from_gray(gray).gamma_multiply(strength));
+    for x in [1150.0, 1196.0, 1242.0] {
+        fill(x, -19.0, 12.0, 8.0, p.on_surface);
+    }
 
     let fills = theme::fills(dark, backdrop);
-    let (sidebar, page) = window.split_left_right_at_x(window.left() + 28.0);
-    painter.rect_filled(sidebar, 0, fills.sidebar);
-    painter.rect_filled(page, 0, fills.page);
-    let bar = |x: f32, y: f32, width: f32, height: f32, color| {
-        let corner = window.min + vec2(x, y);
-        painter.rect_filled(Rect::from_min_size(corner, vec2(width, height)), 2, color);
+    let corner = CornerRadius {
+        sw: 2,
+        ..CornerRadius::ZERO
     };
-    bar(5.0, 7.0, 18.0, 6.0, p.secondary_container);
-    bar(5.0, 18.0, 13.0, 3.0, p.on_surface_variant);
-    bar(35.0, 7.0, 30.0, 4.0, p.on_surface);
-    for x in [35.0, 77.0] {
-        bar(x, 18.0, 36.0, 46.0, fills.card);
-        bar(x + 5.0, 24.0, 20.0, 3.0, p.on_surface_variant);
-        bar(x + 5.0, 31.0, 14.0, 3.0, p.on_surface_variant);
-        bar(x + 5.0, 52.0, 26.0, 7.0, p.primary);
-    }
-    painter.rect_stroke(
-        window,
-        0,
-        Stroke::new(1.0, p.outline_variant),
-        StrokeKind::Outside,
+    painter.rect_filled(at(0.0, 0.0, 220.0, 800.0), corner, fills.sidebar);
+    let corner = CornerRadius {
+        se: 2,
+        ..CornerRadius::ZERO
+    };
+    painter.rect_filled(at(220.0, 0.0, 1060.0, 800.0), corner, fills.page);
+    let line = Stroke::new(0.5, p.outline_variant);
+    painter.vline(
+        at(220.0, 0.0, 0.0, 0.0).left(),
+        at(0.0, 0.0, 0.0, 800.0).y_range(),
+        line,
     );
+    painter.hline(
+        at(220.0, 0.0, 1060.0, 0.0).x_range(),
+        at(0.0, 64.0, 0.0, 0.0).top(),
+        line,
+    );
+
+    // The sidebar: name, pages and settings.
+    let logo = at(18.0, 18.0, 20.0, 20.0);
+    painter.circle_stroke(logo.center(), 1.6, Stroke::new(0.8, p.primary));
+    fill(48.0, 22.0, 72.0, 12.0, p.on_surface);
+    let item = if dark {
+        p.container_high
+    } else {
+        p.secondary_container
+    };
+    fill(16.0, 64.0, 188.0, 34.0, item);
+    for (y, width, color) in [
+        (76.0, 28.0, p.on_secondary_container),
+        (118.0, 56.0, p.on_surface_variant),
+        (762.0, 54.0, p.on_surface_variant),
+    ] {
+        fill(27.0, y - 2.0, 14.0, 14.0, color);
+        fill(50.0, y, width, 10.0, color);
+    }
+
+    // The header with the search box, and the heading below it.
+    fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
+    let search = at(964.0, 16.0, 260.0, 32.0);
+    painter.rect(search, 1.5, p.container_lowest, line, StrokeKind::Inside);
+    fill(244.0, 92.0, 98.0, 13.0, p.on_surface);
+    fill(244.0, 121.0, 355.0, 8.0, p.on_surface);
+
+    // Two drives, one almost full.
+    for (x, used, color) in [(244.0, 0.97, p.full), (758.0, 0.55, p.roomy)] {
+        painter.rect_filled(at(x, 150.0, 498.0, 372.0), 2, fills.card);
+        fill(x + 16.0, 166.0, 40.0, 40.0, p.container_high);
+        fill(x + 68.0, 170.0, 28.0, 13.0, p.on_surface);
+        fill(x + 68.0, 192.0, 200.0, 8.0, p.on_surface_variant);
+
+        let center = at(x + 129.0, 302.0, 0.0, 0.0).min;
+        let width = 10.0 * SCALE;
+        painter.add(arc(center, 65.0 * SCALE, width, 1.0, p.container_high));
+        painter.add(arc(center, 65.0 * SCALE, width, used, color));
+        fill(x + 92.0, 290.0, 74.0, 14.0, p.on_surface);
+        fill(x + 88.0, 382.0, 82.0, 8.0, p.on_surface_variant);
+
+        for row in 0..5 {
+            let y = 236.0 + row as f32 * 43.0;
+            fill(x + 263.0, y, 80.0, 7.0, p.on_surface_variant);
+            fill(x + 263.0, y + 16.0, 50.0, 10.0, p.on_surface);
+            if row < 4 {
+                fill(x + 378.0, y, 74.0, 7.0, p.on_surface_variant);
+                fill(x + 378.0, y + 16.0, 44.0, 10.0, p.on_surface);
+            }
+        }
+        for (x, fill_color, text) in [
+            (x + 16.0, p.container_high, p.on_surface),
+            (x + 256.0, p.primary, p.background),
+        ] {
+            fill(x, 468.0, 227.0, 38.0, fill_color);
+            fill(x + 80.0, 482.0, 67.0, 10.0, text);
+        }
+    }
+
+    // The custom scan.
+    painter.rect_filled(at(244.0, 538.0, 1012.0, 72.0), 2, fills.card);
+    fill(260.0, 554.0, 40.0, 40.0, p.container_high);
+    fill(312.0, 560.0, 100.0, 11.0, p.on_surface);
+    fill(312.0, 582.0, 230.0, 8.0, p.on_surface_variant);
+    fill(1180.0, 555.0, 60.0, 38.0, p.container_high);
+    painter.rect_stroke(window, 2, line, StrokeKind::Outside);
 
     let border = if selected || response.has_focus() {
         Stroke::new(2.0, p.secondary)
