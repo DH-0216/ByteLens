@@ -2,7 +2,8 @@
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 
-use crate::core::settings::{Shared, ThemeChoice};
+use crate::core::glass;
+use crate::core::settings::{Backdrop, Shared, ThemeChoice};
 use crate::core::startup;
 use crate::core::update::{self, Status};
 use crate::feature::Feature;
@@ -10,6 +11,7 @@ use crate::ui::theme;
 use crate::ui::widgets::icon::Icon;
 use crate::ui::widgets::stat_card::card;
 use crate::ui::widgets::switch::switch;
+use crate::ui::widgets::theme_preview::theme_preview;
 use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
 pub struct Settings {
@@ -19,6 +21,7 @@ pub struct Settings {
     rejected: Option<&'static str>,
     startup: bool,
     startup_error: Option<String>,
+    glass: bool,
 }
 
 impl Settings {
@@ -30,6 +33,7 @@ impl Settings {
             rejected: None,
             startup: startup::is_on(),
             startup_error: None,
+            glass: glass::supported(),
         }
     }
 }
@@ -86,7 +90,7 @@ impl Feature for Settings {
 
             section(ui, "General", |ui| {
                 let about = "Dark, light, or follow your Windows preference.";
-                row(ui, "Theme", about, |ui| {
+                row(ui, "Mode", about, |ui| {
                     // Laid out right to left, so listed in reverse.
                     for (choice, label) in [
                         (ThemeChoice::System, "System"),
@@ -100,6 +104,28 @@ impl Feature for Settings {
                             theme::choose(ui.ctx(), choice);
                             save = true;
                         }
+                    }
+                });
+                divider(ui);
+
+                let about = if self.glass {
+                    "Mica takes a soft tint from your wallpaper. Acrylic is frosted glass that \
+                     shows what is behind the window."
+                } else {
+                    "Mica and Acrylic need Windows 11 version 22H2 or newer."
+                };
+                row(ui, "Theme", about, |_| {});
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    for backdrop in Backdrop::ALL {
+                        let enabled = self.glass || backdrop == Backdrop::Solid;
+                        let selected = settings.backdrop == backdrop;
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if theme_preview(ui, backdrop, selected) {
+                                settings.backdrop = backdrop;
+                                save = true;
+                            }
+                        });
                     }
                 });
                 divider(ui);

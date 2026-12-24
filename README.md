@@ -59,7 +59,7 @@ The screenshots use sample data.
 
 **Settings**
 
-- Dark, light or system theme.
+- Dark, light or system mode, with a solid, Mica or Acrylic theme. Mica and Acrylic need Windows 11 version 22H2 or newer.
 - Start with Windows.
 - Keep running in the system tray when the window is closed.
 - Default minimum file size.

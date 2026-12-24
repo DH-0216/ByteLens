@@ -2,6 +2,7 @@
 
 pub mod admin;
 pub mod format;
+pub mod glass;
 pub mod http;
 pub mod instance;
 pub mod settings;

@@ -21,11 +21,17 @@ version = "0.38.1"
 default-features = false
 features = ["monochrome_emoji_fonts"]
 
+# Already pulled in by eframe; gives the window to put the Windows glass behind.
+[dependencies.raw-window-handle]
+version = "0.6"
+
 # Already pulled in by eframe; used for Windows networking, downloads, COM, the registry and the disk speed test.
 [dependencies.windows-sys]
 version = "0.61"
 features = [
+    "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinInet",
