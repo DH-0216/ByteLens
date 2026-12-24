@@ -96,3 +96,11 @@ cargo test
 ```
 
 Some tests are skipped by default because they read this computer's usage records, or need administrator rights and internet access. Each one has a comment that says how to run it.
+
+## License
+
+Copyright (C) 2026 Dulaj Hashmika
+
+ByteLens is free software under the [GNU General Public License version 3](LICENSE). You may use, change and share it. If you distribute a changed version, you must share its source code under the same license. It comes with no warranty.
+
+The fonts and libraries in ByteLens keep their own licenses. They are listed in `THIRD-PARTY-LICENSES.txt`, which is installed next to `bytelens.exe`.
