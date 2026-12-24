@@ -1,6 +1,6 @@
 [package]
 name = "bytelens"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 description = "Shows where your disk space and network data go."
 repository = "https://github.com/DH-0216/ByteLens"
