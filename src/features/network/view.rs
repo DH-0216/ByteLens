@@ -53,15 +53,12 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         // Right to left, so the first item added is the rightmost.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             history_tab(ui, &mut state.tab);
-            // Only these two tabs show data used per app, so only they say what it covers.
-            if matches!(state.tab, Tab::Connections | Tab::ByApp) {
-                if let Some(error) = state.counting_problem() {
-                    let error = RichText::new(error).color(ui.visuals().error_fg_color);
-                    ui.add(Label::new(error).truncate());
-                } else if data.counting {
-                    let note = RichText::new("App data counted since ByteLens started").small();
-                    ui.add(Label::new(note).truncate());
-                }
+            // Only these two tabs show data used, so only they report why it is missing.
+            if matches!(state.tab, Tab::Connections | Tab::ByApp)
+                && let Some(error) = state.counting_problem()
+            {
+                let error = RichText::new(error).color(ui.visuals().error_fg_color);
+                ui.add(Label::new(error).truncate());
             }
         });
     });
@@ -82,6 +79,12 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
         Tab::Adapters => adapters(&data.adapters, ui),
         Tab::History => history_view::page(&mut state.history, &needle, ui),
     });
+    // Sits in the strip beside the GitHub icon, so the table loses no height.
+    if data.counting && matches!(state.tab, Tab::Connections | Tab::ByApp) {
+        let p = theme::palette(ui.visuals().dark_mode);
+        let note = RichText::new("App data counted since ByteLens started").small();
+        ui.label(note.color(p.on_surface_variant));
+    }
 }
 
 /// The History tab, shown as a clock icon.
