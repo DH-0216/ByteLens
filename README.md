@@ -46,7 +46,7 @@ The screenshots use sample data.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.
-- For NVMe disks: total data read and written, power cycles, unsafe shutdowns, spare blocks and data errors.
+- Total data read and written, power cycles, unsafe shutdowns, spare blocks (NVMe) and data errors, where the disk and its USB adapter report them.
 - Read and write speed test, with the four default tests of CrystalDiskMark.
 
 **Network**

@@ -195,16 +195,23 @@ fn disk_facts(ui: &mut Ui, disk: &Health) {
         }
     });
     // A row of its own, so everything fits in the smallest window.
-    if let Some(nvme) = &disk.nvme {
+    if let Some(details) = &disk.details {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            let mut show = |label, value: String| fact(ui, label, &value, p.on_surface);
-            show("Total read", format_bytes(nvme.read));
-            show("Total written", format_bytes(nvme.written));
-            show("Power cycles", format_count(nvme.power_cycles));
-            show("Unsafe shutdowns", format_count(nvme.unsafe_shutdowns));
-            show("Spare blocks", format!("{}%", nvme.spare));
-            show("Data errors", format_count(nvme.errors));
+            let mut show = |label, value: Option<String>| {
+                if let Some(value) = value {
+                    fact(ui, label, &value, p.on_surface);
+                }
+            };
+            show("Total read", details.read.map(format_bytes));
+            show("Total written", details.written.map(format_bytes));
+            show("Power cycles", details.power_cycles.map(format_count));
+            show(
+                "Unsafe shutdowns",
+                details.unsafe_shutdowns.map(format_count),
+            );
+            show("Spare blocks", details.spare.map(|s| format!("{s}%")));
+            show("Data errors", details.errors.map(format_count));
         });
     }
 }
