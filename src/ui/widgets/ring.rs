@@ -9,14 +9,26 @@ use eframe::egui::{
 
 use crate::ui::theme;
 
-/// Part of a circle, clockwise from the top.
+/// Part of a circle with round ends, clockwise from the top.
 pub fn arc(center: Pos2, radius: f32, width: f32, fraction: f32, color: Color32) -> Shape {
     const STEPS: usize = 96;
-    let points = (0..=STEPS).map(|step| {
-        let angle = TAU * fraction * step as f32 / STEPS as f32;
+    if fraction <= 0.0 {
+        return Shape::Noop;
+    }
+    let sweep = TAU * fraction;
+    // The round ends stay inside the arc, so an almost full ring keeps its gap.
+    let start = if fraction < 1.0 {
+        (width / 2.0 / radius).min(sweep / 2.0)
+    } else {
+        0.0
+    };
+    let point = |step: usize| {
+        let angle = start + (sweep - 2.0 * start) * step as f32 / STEPS as f32;
         center + radius * vec2(angle.sin(), -angle.cos())
-    });
-    Shape::line(points.collect(), Stroke::new(width, color))
+    };
+    let line = Shape::line((0..=STEPS).map(point).collect(), Stroke::new(width, color));
+    let end = |step| Shape::circle_filled(point(step), width / 2.0, color);
+    Shape::Vec(vec![line, end(0), end(STEPS)])
 }
 
 pub fn ring(ui: &mut Ui, size: f32, fraction: f32, color: Color32, value: &str, label: &str) {
