@@ -2,7 +2,7 @@
 
 use eframe::egui::{
     self, Align, Atoms, Button, Color32, Layout, RichText, ScrollArea, Stroke, TextEdit, Ui,
-    WidgetInfo,
+    WidgetInfo, collapsing_header::CollapsingState,
 };
 
 use super::health::{self, Health};
@@ -189,18 +189,35 @@ fn drive_card(state: &DiskState, drive: &Drive, ui: &mut Ui) -> Option<Action> {
             right.small("Windows has no health details for this drive.");
         }
 
+        let speeds = state.speeds.get(&drive.root);
+        let id = ui.make_persistent_id(("speed results", &drive.root));
+        let mut results = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+
         ui.add_space(8.0);
         ui.columns(2, |columns| {
-            action = test_button(state, &drive.root, &mut columns[0]);
+            let ui = &mut columns[0];
+            let size = egui::vec2(ui.available_width(), 38.0);
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(Ok(_)) = speeds {
+                    results_arrow(ui, &mut results);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    action = test_button(state, &drive.root, ui);
+                });
+            });
             let label = RichText::new(format!("Scan {}", drive.root)).color(p.background);
             if wide_button(&mut columns[1], label, p.primary, true).clicked() {
                 action = Some(Action::Scan(drive.root.clone()));
             }
         });
 
-        // Below the buttons, so "Cancel test" stays where "Test speed" was clicked.
-        match state.speeds.get(&drive.root) {
-            Some(Ok(speeds)) => speed_table(ui, &drive.root, speeds),
+        // Below the buttons, so "Cancel" stays where "Test speed" was clicked.
+        match speeds {
+            Some(Ok(speeds)) => {
+                results.show_body_unindented(ui, |ui| speed_table(ui, &drive.root, speeds));
+            }
             Some(Err(error)) => {
                 ui.colored_label(p.error, format!("Speed test failed: {error}"));
             }
@@ -305,6 +322,18 @@ fn wide_button(ui: &mut Ui, text: RichText, fill: Color32, enabled: bool) -> egu
     .inner
 }
 
+/// Shows or hides the speed test results, which are hidden at first to keep the card short.
+fn results_arrow(ui: &mut Ui, results: &mut CollapsingState) {
+    let (arrow, label) = if results.is_open() {
+        (Icon::ChevronUp, "Hide speed test results")
+    } else {
+        (Icon::ChevronDown, "Show speed test results")
+    };
+    if icon::button(ui, arrow, 16.0, 28.0, label).clicked() {
+        results.toggle(ui);
+    }
+}
+
 fn test_button(state: &DiskState, root: &str, ui: &mut Ui) -> Option<Action> {
     let p = theme::palette(ui.visuals().dark_mode);
     let label = |text| RichText::new(text).color(p.on_surface);
@@ -315,7 +344,7 @@ fn test_button(state: &DiskState, root: &str, ui: &mut Ui) -> Option<Action> {
         ui.spacing_mut().interact_size.y = 38.0;
         let button = ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(18.0));
-            wide_button(ui, label("Cancel test"), p.container_high, true)
+            wide_button(ui, label("Cancel"), p.container_high, true)
         });
         return button.inner.clicked().then_some(Action::Cancel);
     }
