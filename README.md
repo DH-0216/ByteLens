@@ -18,11 +18,11 @@ A Windows desktop app that shows where your disk space and network data go.
 
 [Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
 
-<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: a card for each drive with its free space, health, temperature and speed test results" width="900">
+<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: a card for each drive with its free space, health, temperature and speed test results, and the size of each personal folder" width="900">
 
 </div>
 
-ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Windows startup entry if you turn that on, and a temporary 1 GB file while you run a disk speed test.
+ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Task Scheduler task if you turn on Start with Windows, and a temporary 1 GB file while you run a disk speed test.
 
 ## Download
 
@@ -45,12 +45,14 @@ The screenshots use sample data.
 **Disk**
 
 - See the used and free space of each drive, with a warning when less than 10% is free.
-- Scan a drive or folder and list the files at or above a minimum size.
+- See the size of your Downloads, Desktop, Documents, Videos and Pictures folders, and scan one with a click.
+- Scan any drive or folder and list the files at or above a minimum size.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.
 - Total data read and written, power cycles, unsafe shutdowns, spare blocks (NVMe) and data errors, where the disk and its USB adapter report them.
 - Read and write speed test, with the four default tests of CrystalDiskMark.
+- Drives, health and folder sizes update by themselves while the page is open.
 
 **Network**
 
@@ -58,7 +60,7 @@ The screenshots use sample data.
 - Active connections, grouped by app.
 - Data used by each app, and in total since the PC or ByteLens started, or on this connection.
 - Network adapters and their totals.
-- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps.
+- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps. Today and the last 24 hours update about once a minute.
 
 **Settings**
 
