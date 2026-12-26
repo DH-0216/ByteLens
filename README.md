@@ -47,7 +47,7 @@ The screenshots use sample data.
 - See the used and free space of each drive, with a warning when less than 10% is free.
 - See the size of your Downloads, Desktop, Documents, Videos and Pictures folders. Click one to list its 10 largest files.
 - Or switch to file types: the total size of the videos, pictures, documents and audio on a drive, wherever they are. Click one to list its 10 largest files.
-- Scan any drive or folder and list the files at or above a minimum size. From a list of largest files, open it with **Custom scan**.
+- Press the round **Scan** button to list the files on any drive or folder at or above a minimum size: all of them, or one type. From a list of largest files, open it with **Custom scan**.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.

@@ -42,7 +42,8 @@ struct Files<'a> {
     changed: bool,
 }
 
-fn type_of(path: &Path) -> Option<usize> {
+/// The place of its type in `TYPES`.
+pub fn type_of(path: &Path) -> Option<usize> {
     let kind = kind(path);
     TYPES.iter().position(|t| *t == kind)
 }
