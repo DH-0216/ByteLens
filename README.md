@@ -80,7 +80,7 @@ ByteLens asks GitHub for the latest release each time it starts. If there is a n
 
 ## Administrator rights
 
-If **Start with Windows** is on, ByteLens gets them when you sign in, without asking. Otherwise it asks each time you open it. If you decline, it still runs, but it cannot:
+If **Start with Windows** is on, ByteLens gets them when you sign in, without asking. Otherwise it asks each time it starts, but not when it is already running, for example in the tray. If you decline, it still runs, but it cannot:
 
 - measure how much data each app is using right now;
 - scan folders that a standard account cannot read.
