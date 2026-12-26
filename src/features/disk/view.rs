@@ -10,6 +10,7 @@ use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{Speeds, TESTS};
 use super::state::{DiskState, Sort, Status};
 use crate::core::format::{format_bytes, format_count, format_file_time};
+use crate::core::settings::Unit;
 use crate::core::shell;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::banner::banner;
@@ -18,15 +19,24 @@ use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::ring::ring;
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
+use crate::ui::widgets::skeleton::skeleton;
 use crate::ui::widgets::stat_card::{card, stat_card};
 use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 
 /// Files this large are highlighted in amber.
 const HUGE: u64 = 10 << 30;
 
-/// The filter box in the page header.
+/// Height of the button and field on the scan card.
+const BUTTON: f32 = 32.0;
+
+/// Width of a drive card. A little less in the smallest window, so two still fit.
+const DRIVE_CARD: f32 = 420.0;
+/// Size of the ring on a drive card.
+const RING: f32 = 96.0;
+
+/// The filter box in the page header. The drives page has no files to filter.
 pub fn filter(state: &mut DiskState, ui: &mut Ui) {
-    if search(ui, &mut state.filter, "Filter files or paths...") {
+    if !state.show_drives && search(ui, &mut state.filter, "Filter files or paths...") {
         state.refresh_rows();
     }
 }
@@ -77,74 +87,270 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
         ui.label(title.variation("wght", 600.0).color(p.on_surface));
         ui.label("Check drive health, test speed, or scan a whole drive.");
         ui.add_space(8.0);
-        ui.spacing_mut().item_spacing.x = 16.0;
-        for pair in state.drives.chunks(2) {
-            ui.columns(2, |columns| {
-                for (ui, drive) in columns.iter_mut().zip(pair) {
-                    if let Some(clicked) = drive_card(state, drive, ui) {
-                        action = Some(clicked);
-                    }
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let width = ui.available_width();
+        let card = DRIVE_CARD.min((width - 12.0) / 2.0);
+        let per_row = ((width + 12.0) / (card + 12.0)).max(2.0) as usize;
+        for row in state.drives.chunks(per_row) {
+            ui.horizontal_top(|ui| {
+                for drive in row {
+                    let size = egui::vec2(card, 0.0);
+                    let top_down = Layout::top_down(Align::Min);
+                    ui.allocate_ui_with_layout(size, top_down, |ui| {
+                        if let Some(clicked) = drive_card(state, drive, ui) {
+                            action = Some((clicked, drive.root.clone()));
+                        }
+                    });
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
         }
-        if scan_card(ui) {
-            state.show_drives = false;
-        }
+        scan_card(state, ui);
     });
     match action {
-        Some(Action::Scan(root)) => {
+        Some((Action::Scan, root)) => {
             state.target = root;
             state.start(ui.ctx());
         }
-        Some(Action::Test(root)) => state.test_speed(root, ui.ctx()),
-        Some(Action::Cancel) => {
-            if let Some((root, _)) = state.testing.take() {
-                state.speeds.remove(&root);
-            }
-        }
+        Some((Action::Test, root)) => state.test_speed(root, ui.ctx()),
+        Some((Action::Cancel, _)) => state.stop_test(),
         None => {}
     }
 }
 
-/// The way to the large file scan. Returns true when it is opened.
-fn scan_card(ui: &mut Ui) -> bool {
+/// Finds large files: pick a size, then click a folder to scan it.
+fn scan_card(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let row = card(ui).stroke(Stroke::NONE).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
+    let mut start = false;
+    card(ui).stroke(Stroke::NONE).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.horizontal(|ui| {
-            icon_tile(ui, Icon::FileSearch);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let title = RichText::new("Custom scan").size(16.0);
+                let title = RichText::new("Find large files").size(18.0);
                 ui.label(title.variation("wght", 600.0).color(p.on_surface));
-                let text = RichText::new("Choose a folder and a minimum file size.");
+                let text = RichText::new("Click a folder to scan it.");
                 ui.label(text.small().color(p.on_surface_variant));
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let text = RichText::new("Open").variation("wght", 600.0);
-                let button = Button::new(text.color(p.on_surface)).fill(p.container_high);
-                ui.add(button.min_size(egui::vec2(0.0, 38.0))).clicked()
-            })
-            .inner
-        })
-        .inner
+            ui.add_space(16.0);
+            size_chips(state, ui);
+            if matches!(state.status, Status::Done(_)) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Last results").clicked() {
+                        state.show_drives = false;
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+
+        let mut opened = false;
+        ui.columns(state.folders.len() + 1, |columns| {
+            for (ui, (name, icon, path)) in columns.iter_mut().zip(&state.folders) {
+                if folder_tile(ui, name, *icon, false)
+                    .on_hover_text(path)
+                    .clicked()
+                {
+                    state.target = path.clone();
+                    start = true;
+                }
+            }
+            let ui = &mut columns[state.folders.len()];
+            if folder_tile(ui, "Other folder", Icon::FolderSearch, state.other_folder).clicked() {
+                state.other_folder = !state.other_folder;
+                opened = state.other_folder;
+            }
+        });
+
+        if state.other_folder {
+            ui.add_space(4.0);
+            ui.spacing_mut().interact_size.y = BUTTON;
+            ui.horizontal(|ui| {
+                let size = egui::vec2(ui.available_width() - 140.0, BUTTON);
+                let edit = TextEdit::singleline(&mut state.target)
+                    .hint_text("Path of the folder")
+                    .font(egui::TextStyle::Monospace)
+                    .margin(8);
+                let field = ui.add_sized(size, edit);
+                if opened {
+                    field.request_focus();
+                }
+                start |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let text = RichText::new("Scan folder").variation("wght", 600.0);
+                let button = Button::new(text.color(p.background)).fill(p.primary);
+                let size = egui::vec2(ui.available_width(), BUTTON);
+                let ready = !state.target.trim().is_empty();
+                let button = ui.add_enabled_ui(ready, |ui| ui.add_sized(size, button));
+                start |= button.inner.clicked();
+            });
+        }
     });
-    row.inner
+    if start {
+        state.start(ui.ctx());
+    }
+}
+
+/// The smallest size to list, one click each.
+fn size_chips(state: &mut DiskState, ui: &mut Ui) {
+    let mut sizes = vec![
+        (100, Unit::Mb),
+        (500, Unit::Mb),
+        (1, Unit::Gb),
+        (5, Unit::Gb),
+    ];
+    let chosen = (state.min_size, state.unit);
+    let default = {
+        let saved = state.settings.borrow();
+        (saved.min_size, saved.unit)
+    };
+    // One more at most, or they do not fit: a size typed in the scan toolbar, else the default.
+    for size in [chosen, default] {
+        if sizes.len() == 4 && !sizes.contains(&size) {
+            sizes.push(size);
+        }
+    }
+    sizes.sort_by_key(|size| size.0.saturating_mul(size.1.bytes()));
+    theme::quiet_selection(ui);
+    ui.spacing_mut().button_padding.x = 10.0;
+    ui.label("At least");
+    for size in sizes {
+        let text = format!("{} {}", size.0, size.1.label());
+        let chip = Button::selectable(size == chosen, text)
+            .frame_when_inactive(true)
+            .corner_radius(16);
+        if ui.add(chip).clicked() {
+            (state.min_size, state.unit) = size;
+        }
+    }
+}
+
+/// A large button with the icon above the name.
+fn folder_tile(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> egui::Response {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let size = egui::vec2(ui.available_width(), 80.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+    let visuals = ui.style().interact(&response);
+    let (fill, stroke) = if open {
+        (p.container_high, Stroke::new(1.0, p.primary))
+    } else {
+        (visuals.weak_bg_fill, visuals.bg_stroke)
+    };
+    let painter = ui.painter();
+    painter.rect(rect, 10, fill, stroke, egui::StrokeKind::Inside);
+    let center = rect.center();
+    icon::paint(
+        painter,
+        center - egui::vec2(0.0, 12.0),
+        24.0,
+        icon,
+        p.primary,
+    );
+    painter.text(
+        center + egui::vec2(0.0, 18.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        egui::TextStyle::Button.resolve(ui.style()),
+        visuals.text_color(),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn icon_tile(ui: &mut Ui, icon: Icon) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 8, p.container_high);
-    icon::paint(ui.painter(), rect.center(), 20.0, icon, p.on_surface);
+    icon::paint(ui.painter(), rect.center(), 16.0, icon, p.on_surface);
 }
 
-/// What was clicked on a drive card, with the root of its drive.
+/// What the menu of a drive card can do.
+#[derive(Clone, Copy, PartialEq)]
 enum Action {
-    Scan(String),
-    Test(String),
+    Scan,
+    Test,
     Cancel,
+}
+
+/// One line of the menu of a drive card.
+struct MenuItem {
+    icon: Icon,
+    label: &'static str,
+    /// Shown on hover, if not empty.
+    tip: &'static str,
+    enabled: bool,
+    action: Action,
+}
+
+/// The menu of a drive card, top to bottom. Add or remove an option here; [`drives`] runs it.
+fn menu_items(state: &DiskState, root: &str) -> Vec<MenuItem> {
+    let test = match &state.testing {
+        Some((testing, _)) if testing == root => MenuItem {
+            icon: Icon::X,
+            label: "Cancel test",
+            tip: "",
+            enabled: true,
+            action: Action::Cancel,
+        },
+        testing => MenuItem {
+            icon: Icon::Gauge,
+            label: "Test speed",
+            tip: if testing.is_some() {
+                "Another drive is being tested."
+            } else {
+                "Takes up to a minute. Writes up to 9 GB in total to a temporary 1 GB file, then \
+                 deletes it."
+            },
+            enabled: testing.is_none(),
+            action: Action::Test,
+        },
+    };
+    vec![
+        MenuItem {
+            icon: Icon::FileSearch,
+            label: "Scan drive",
+            tip: "Find the large files on this drive.",
+            enabled: true,
+            action: Action::Scan,
+        },
+        test,
+    ]
+}
+
+/// The three dots that open `items`. Returns the action of the one clicked.
+fn drive_menu(ui: &mut Ui, root: &str, items: &[MenuItem]) -> Option<Action> {
+    let label = format!("Options for {root}");
+    let dots = icon::button(ui, Icon::EllipsisVertical, 14.0, 24.0, &label);
+    // Right of the dots and just below them, so it covers little of the card. Where the window
+    // ends too soon, straight below or above them.
+    let beside = egui::RectAlign {
+        parent: egui::Align2::RIGHT_BOTTOM,
+        child: egui::Align2::LEFT_TOP,
+    };
+    let menu = egui::Popup::menu(&dots)
+        .align(beside)
+        .align_alternatives(&[egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END])
+        .gap(4.0);
+    let clicked = menu.show(|ui| {
+        ui.set_min_width(110.0);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let mut clicked = None;
+        for item in items {
+            let icon = RichText::new(item.icon.unicode()).font(icon::font(14.0));
+            let label = RichText::new(item.label).small();
+            let button = ui.add_enabled(item.enabled, Button::new((icon, label)));
+            if button.clicked() {
+                clicked = Some(item.action);
+            }
+            if !item.tip.is_empty() {
+                button
+                    .on_hover_text(item.tip)
+                    .on_disabled_hover_text(item.tip);
+            }
+        }
+        clicked
+    });
+    clicked?.inner
 }
 
 /// One drive: its space on the left, what the disk reports on the right.
@@ -153,67 +359,70 @@ fn drive_card(state: &DiskState, drive: &Drive, ui: &mut Ui) -> Option<Action> {
     let health = state.health.as_ref();
     let disk = health.and_then(|h| h.get(&drive.root.chars().next()?));
     let mut action = None;
-    card(ui).stroke(Stroke::NONE).show(ui, |ui| {
+    let frame = card(ui).stroke(Stroke::NONE).inner_margin(14);
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.x = 12.0;
-        drive_heading(ui, drive, disk);
-        ui.separator();
-        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let speeds = state.speeds.get(&drive.root);
+        let testing = state.testing.as_ref().is_some_and(|t| t.0 == drive.root);
+        // Not tied to the place on the page, which changes when a resize moves the card.
+        let id = egui::Id::unique(("speed results", &drive.root));
+        let mut results = CollapsingState::load_with_default_open(ui.ctx(), id, false);
 
+        // As tall as the icon from the start, or the controls are centered on a shorter row.
+        let row = egui::vec2(ui.available_width(), 32.0);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            action = drive_menu(ui, &drive.root, &menu_items(state, &drive.root));
+            if action == Some(Action::Test) {
+                results.set_open(true);
+                results.store(ui.ctx());
+            }
+            if let Some(Ok(_)) = speeds {
+                results_arrow(ui, &mut results);
+            }
+            if testing {
+                ui.add(egui::Spinner::new().size(16.0));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                drive_heading(ui, drive, disk, health.is_none());
+            });
+        });
+
+        ui.add_space(4.0);
         let width = ui.available_width();
         // Five rows of details, the most a disk has. Fixed, so nothing moves when they arrive.
-        let size = egui::vec2(width, 220.0);
-        let (body, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let (body, _) = ui.allocate_exact_size(egui::vec2(width, 156.0), egui::Sense::hover());
+        // What the labels need. The space left over goes half between the ring and the details, and
+        // the rest evenly to both sides.
+        let details = 190.0;
+        let space = (width - RING - details) / 4.0;
 
-        // As wide as the button below, so the ring is centered over it.
-        let half = (width - ui.spacing().item_spacing.x) / 2.0;
         let builder = egui::UiBuilder::new()
             .id_salt("space")
-            .max_rect(body.with_max_x(body.left() + half))
+            .max_rect(body.with_max_x(body.left() + RING + 2.0 * space))
             .layout(Layout::top_down(Align::Center));
-        // A smaller ring in the smallest window leaves room for the details.
-        let circle = if width >= 440.0 { 140.0 } else { 88.0 };
-        drive_space(&mut ui.new_child(builder), drive, disk, circle);
+        drive_space(&mut ui.new_child(builder), drive, disk);
 
-        // On the right, never narrower than their text.
-        let details = (width * 0.47).max(191.0);
         let builder = egui::UiBuilder::new()
             .id_salt("details")
-            .max_rect(body.with_min_x(body.right() - details));
+            .max_rect(body.with_min_x(body.right() - space - details));
         let right = &mut ui.new_child(builder);
         if let Some(disk) = disk {
             drive_facts(right, &drive.root, &facts(disk, p));
         } else if health.is_none() {
-            right.small("Reading disk health...");
+            let waiting = FACTS.map(|label| (label, None, p.on_surface));
+            drive_facts(right, &drive.root, &waiting);
         } else {
             right.small("Windows has no health details for this drive.");
         }
 
-        let speeds = state.speeds.get(&drive.root);
-        let id = ui.make_persistent_id(("speed results", &drive.root));
-        let mut results = CollapsingState::load_with_default_open(ui.ctx(), id, false);
-
-        ui.add_space(8.0);
-        ui.columns(2, |columns| {
-            action = test_button(state, &drive.root, &mut columns[0]);
-            let ui = &mut columns[1];
-            let size = egui::vec2(ui.available_width(), 38.0);
-            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if let Some(Ok(_)) = speeds {
-                    results_arrow(ui, &mut results);
-                }
-                let label = RichText::new(format!("Scan {}", drive.root)).color(p.background);
-                if wide_button(ui, label, p.primary, true).clicked() {
-                    action = Some(Action::Scan(drive.root.clone()));
-                }
-            });
-        });
-
-        // Below the buttons, so "Cancel test" stays where "Test speed" was clicked.
         match speeds {
             Some(Ok(speeds)) => {
-                results.show_body_unindented(ui, |ui| speed_table(ui, &drive.root, speeds));
+                results.show_body_unindented(ui, |ui| {
+                    speed_table(ui, &drive.root, speeds, testing);
+                });
             }
             Some(Err(error)) => {
                 ui.colored_label(p.error, format!("Speed test failed: {error}"));
@@ -224,28 +433,28 @@ fn drive_card(state: &DiskState, drive: &Drive, ui: &mut Ui) -> Option<Action> {
     action
 }
 
-fn drive_heading(ui: &mut Ui, drive: &Drive, disk: Option<&Health>) {
+fn drive_heading(ui: &mut Ui, drive: &Drive, disk: Option<&Health>, waiting: bool) {
     let p = theme::palette(ui.visuals().dark_mode);
-    ui.horizontal(|ui| {
-        icon_tile(ui, Icon::HardDrive);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let root = RichText::new(&drive.root).size(18.0);
-            ui.label(root.variation("wght", 700.0).color(p.on_surface));
-            if let Some(disk) = disk {
-                // Windows puts the type in front of some models, where it is shown already.
-                let model = disk.model.strip_prefix("NVMe ").unwrap_or(&disk.model);
-                let text = [&disk.kind, model].into_iter().filter(|t| !t.is_empty());
-                let text = text.collect::<Vec<_>>().join(", ");
-                let text = RichText::new(text).small().color(p.on_surface_variant);
-                ui.add(egui::Label::new(text).truncate());
-            }
-        });
+    icon_tile(ui, Icon::HardDrive);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let root = RichText::new(&drive.root).size(15.0);
+        ui.label(root.variation("wght", 700.0).color(p.on_surface));
+        if let Some(disk) = disk {
+            // Windows puts the type in front of some models, where it is shown already.
+            let model = disk.model.strip_prefix("NVMe ").unwrap_or(&disk.model);
+            let text = [&disk.kind, model].into_iter().filter(|t| !t.is_empty());
+            let text = text.collect::<Vec<_>>().join(", ");
+            let text = RichText::new(text).small().color(p.on_surface_variant);
+            ui.add(egui::Label::new(text).truncate());
+        } else if waiting {
+            skeleton(ui, RichText::new("NVMe SSD, Model 512GB").small());
+        }
     });
 }
 
 /// The ring with the free space, the numbers behind it, and a warning if there is one.
-fn drive_space(ui: &mut Ui, drive: &Drive, disk: Option<&Health>, circle: f32) {
+fn drive_space(ui: &mut Ui, drive: &Drive, disk: Option<&Health>) {
     let p = theme::palette(ui.visuals().dark_mode);
     let free = drive.total - drive.used;
     // Windows Explorer turns its bar red at the same point.
@@ -254,32 +463,27 @@ fn drive_space(ui: &mut Ui, drive: &Drive, disk: Option<&Health>, circle: f32) {
     let failing = disk.is_some_and(|d| d.status == health::Status::Failing);
     let color = if full || failing { p.full } else { p.roomy };
     ui.spacing_mut().item_spacing.y = 4.0;
-    ring(ui, circle, fraction, color, &format_bytes(free), "free");
+    ring(ui, RING, fraction, color, &format_bytes(free), "free");
     let (used, total) = (format_bytes(drive.used), format_bytes(drive.total));
     let text = RichText::new(format!("{used} used\nof {total}")).small();
     ui.label(text.color(p.on_surface_variant));
-    let mut warn = |text, color| {
-        let text = RichText::new(text).small().variation("wght", 600.0);
-        ui.label(text.color(color));
+    // One line at most, which is all the card has room for.
+    let (warning, color) = match (failing, full) {
+        (true, true) => ("Back up, almost full", p.error),
+        (true, false) => ("Back up now", p.error),
+        (false, true) => ("Almost full", p.full),
+        (false, false) => return,
     };
-    if failing {
-        warn("Back up now", p.error);
-    }
-    if full {
-        warn("Almost full", p.full);
-    }
+    let warning = RichText::new(warning).small().variation("wght", 600.0);
+    ui.label(warning.color(color));
 }
 
 /// Two columns of labels, each with its value below.
 fn drive_facts(ui: &mut Ui, root: &str, facts: &[Fact]) {
     let p = theme::palette(ui.visuals().dark_mode);
-    const GAP: f32 = 10.0;
-    // The first column needs 108 for "Unsafe shutdowns"; the second gets the rest.
-    let width = ui.available_width();
-    let column = (width / 2.0).min(width - 108.0) - GAP;
+    let bold = |text: &str| RichText::new(text).size(12.0).variation("wght", 600.0);
     egui::Grid::new(("facts", root))
-        .spacing([GAP, GAP])
-        .min_col_width(column)
+        .spacing([24.0, 4.0])
         .show(ui, |ui| {
             for row in facts.chunks(2) {
                 for (label, value, color) in row {
@@ -293,11 +497,15 @@ fn drive_facts(ui: &mut Ui, root: &str, facts: &[Fact]) {
                         _ => None,
                     };
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        let label = RichText::new(*label).small().color(p.on_surface_variant);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let label = RichText::new(*label).size(11.0).color(p.on_surface_variant);
                         let label = ui.add(egui::Label::new(label).extend());
-                        let value = RichText::new(value).variation("wght", 600.0);
-                        let value = ui.add(egui::Label::new(value.color(*color)).extend());
+                        let Some(value) = value else {
+                            skeleton(ui, bold("888.8 GB"));
+                            return;
+                        };
+                        let value = bold(value).color(*color);
+                        let value = ui.add(egui::Label::new(value).extend());
                         if let Some(tip) = tip {
                             label.on_hover_text(tip);
                             value.on_hover_text(tip);
@@ -309,17 +517,7 @@ fn drive_facts(ui: &mut Ui, root: &str, facts: &[Fact]) {
         });
 }
 
-fn wide_button(ui: &mut Ui, text: RichText, fill: Color32, enabled: bool) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), 38.0);
-    let button = Button::new(text.variation("wght", 600.0)).fill(fill);
-    let centered = Layout::top_down(Align::Center);
-    ui.with_layout(centered, |ui| {
-        ui.add_enabled(enabled, button.min_size(size))
-    })
-    .inner
-}
-
-/// Shows or hides the speed test results, which are hidden at first to keep the card short.
+/// Shows or hides the speed test results. Starting a test opens them.
 fn results_arrow(ui: &mut Ui, results: &mut CollapsingState) {
     let (arrow, label) = if results.is_open() {
         (Icon::ChevronUp, "Hide speed test results")
@@ -331,33 +529,23 @@ fn results_arrow(ui: &mut Ui, results: &mut CollapsingState) {
     }
 }
 
-fn test_button(state: &DiskState, root: &str, ui: &mut Ui) -> Option<Action> {
-    let p = theme::palette(ui.visuals().dark_mode);
-    let label = |text| RichText::new(text).color(p.on_surface);
-    if let Some((testing, _)) = &state.testing
-        && testing == root
-    {
-        // As high as the button, which centers the spinner next to it.
-        ui.spacing_mut().interact_size.y = 38.0;
-        let button = ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(18.0));
-            wide_button(ui, label("Cancel test"), p.container_high, true)
-        });
-        return button.inner.clicked().then_some(Action::Cancel);
-    }
-    let note = "Takes up to a minute. Writes up to 9 GB in total to a temporary 1 GB file, then \
-                deletes it.";
-    let enabled = state.testing.is_none();
-    wide_button(ui, label("Test speed"), p.container_high, enabled)
-        .on_hover_text(note)
-        .on_disabled_hover_text("Another drive is being tested.")
-        .clicked()
-        .then(|| Action::Test(root.to_owned()))
-}
+/// Label, value and color. No value while the disk is still being read.
+type Fact = (&'static str, Option<String>, Color32);
 
-type Fact = (&'static str, String, Color32);
+/// The labels of [`facts`], shown until the disk is read.
+const FACTS: [&str; 9] = [
+    "Health",
+    "Temperature",
+    "Powered on",
+    "Total read",
+    "Total written",
+    "Power cycles",
+    "Unsafe shutdowns",
+    "Spare blocks",
+    "Data errors",
+];
 
-/// Label, value and color of everything the disk reports.
+/// Everything the disk reports.
 fn facts(disk: &Health, p: &Palette) -> Vec<Fact> {
     let (status, color) = match disk.status {
         health::Status::Healthy => ("Healthy", p.on_surface),
@@ -370,9 +558,11 @@ fn facts(disk: &Health, p: &Palette) -> Vec<Fact> {
         Some(life) => format!("{status} ({life}%)"),
         None => status.to_owned(),
     };
-    let mut facts = vec![("Health", status, color)];
+    let mut facts = vec![("Health", Some(status), color)];
     let mut add = |label, value: Option<String>| {
-        facts.extend(value.map(|value| (label, value, p.on_surface)));
+        if value.is_some() {
+            facts.push((label, value, p.on_surface));
+        }
     };
     add("Temperature", disk.temperature.map(|t| format!("{t} °C")));
     let hours = disk.hours.map(|h| format!("{} hours", format_count(h)));
@@ -389,7 +579,7 @@ fn facts(disk: &Health, p: &Palette) -> Vec<Fact> {
 }
 
 /// In MB of 1,000,000 bytes, like CrystalDiskMark and the box of an SSD.
-fn speed_table(ui: &mut Ui, root: &str, speeds: &Speeds) {
+fn speed_table(ui: &mut Ui, root: &str, speeds: &Speeds, testing: bool) {
     let p = theme::palette(ui.visuals().dark_mode);
     let small = |text: &str| RichText::new(text).small().color(p.on_surface_variant);
     ui.add_space(8.0);
@@ -405,6 +595,10 @@ fn speed_table(ui: &mut Ui, root: &str, speeds: &Speeds) {
                 ui.label(test.name)
                     .on_hover_text(format!("{} in CrystalDiskMark", test.code));
                 for rate in speed {
+                    if rate.is_none() && testing {
+                        skeleton(ui, RichText::new("  8888.8").monospace());
+                        continue;
+                    }
                     let rate = rate.map_or("-".to_owned(), |r| format!("{:.1}", r as f64 / 1e6));
                     ui.monospace(format!("{rate:>8}"));
                 }
@@ -713,4 +907,34 @@ fn show_in_folder(path: &std::path::Path) {
     // Windows file names cannot contain quotes.
     let argument = format!("/select,\"{}\"", path.display());
     let _ = shell::explorer().raw_arg(argument).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_labels_match_the_facts_of_a_disk() {
+        let disk = Health {
+            model: String::new(),
+            kind: String::new(),
+            status: health::Status::Healthy,
+            temperature: Some(1),
+            life: Some(1),
+            hours: Some(1),
+            details: Some(health::Details {
+                spare: Some(1),
+                read: Some(1),
+                written: Some(1),
+                power_cycles: Some(1),
+                unsafe_shutdowns: Some(1),
+                errors: Some(1),
+            }),
+        };
+        let labels: Vec<_> = facts(&disk, theme::palette(true))
+            .iter()
+            .map(|f| f.0)
+            .collect();
+        assert_eq!(labels, FACTS);
+    }
 }

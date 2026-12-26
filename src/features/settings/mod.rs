@@ -20,18 +20,21 @@ pub struct Settings {
     new_folder: String,
     rejected: Option<&'static str>,
     startup: bool,
+    startup_blocked: Option<&'static str>,
     startup_error: Option<String>,
     glass: bool,
 }
 
 impl Settings {
     pub fn new(shared: Shared, updater: update::Shared) -> Self {
+        startup::upgrade();
         Self {
             shared,
             updater,
             new_folder: String::new(),
             rejected: None,
             startup: startup::is_on(),
+            startup_blocked: startup::blocked(),
             startup_error: None,
             glass: glass::supported(),
         }
@@ -131,10 +134,14 @@ impl Feature for Settings {
                 divider(ui);
 
                 let title = "Start with Windows";
-                let about = "Opens ByteLens when you sign in. Windows asks for administrator \
-                             rights each time.";
+                let about = self.startup_blocked.unwrap_or(
+                    "Opens ByteLens as administrator when you sign in, without asking each time.",
+                );
+                // One left on by an older version can still be turned off.
+                let enabled = self.startup_blocked.is_none() || self.startup;
                 row(ui, title, about, |ui| {
-                    if switch(ui, &mut self.startup, title) {
+                    let toggle = |ui: &mut Ui| switch(ui, &mut self.startup, title);
+                    if ui.add_enabled_ui(enabled, toggle).inner {
                         self.startup_error = startup::set(self.startup)
                             .err()
                             .map(|e| format!("Could not change the startup setting: {e}"));

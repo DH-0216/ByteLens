@@ -3,18 +3,9 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 
-#[link(name = "shell32")]
-unsafe extern "system" {
-    fn IsUserAnAdmin() -> i32;
-    fn ShellExecuteW(
-        window: isize,
-        verb: *const u16,
-        file: *const u16,
-        parameters: *const u16,
-        directory: *const u16,
-        show: i32,
-    ) -> isize;
-}
+use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::core::w;
 
 pub fn is_admin() -> bool {
     // SAFETY: takes no arguments.
@@ -33,23 +24,26 @@ pub fn restart_as_admin(argument: Option<&OsStr>) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (verb, file) = (wide("runas".as_ref()), wide(exe.as_os_str()));
     let parameters = argument.map(|a| quote(&a.to_string_lossy()));
-    let parameters = wide(parameters.unwrap_or_default().as_ref());
-    let null = std::ptr::null();
-    // SAFETY: both strings are NUL-terminated and outlive the call.
+    run_as_admin(exe.as_os_str(), &parameters.unwrap_or_default())
+}
+
+/// Starts a program elevated. Windows asks first, unless ByteLens is elevated itself.
+pub fn run_as_admin(program: &OsStr, parameters: &str) -> bool {
+    let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (file, parameters) = (wide(program), wide(parameters.as_ref()));
+    // SAFETY: the strings are NUL-terminated and outlive the call.
     let result = unsafe {
         ShellExecuteW(
-            0,
-            verb.as_ptr(),
+            std::ptr::null_mut(),
+            w!("runas"),
             file.as_ptr(),
             parameters.as_ptr(),
-            null,
-            1,
+            std::ptr::null(),
+            SW_SHOWNORMAL,
         )
     };
-    result > 32
+    result as isize > 32
 }
 
 #[cfg(test)]

@@ -63,7 +63,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Handle install mode, `perUser`, `perMachine` or `both`
 !if "${INSTALLMODE}" == "perMachine"
-  RequestExecutionLevel highest
+  ; ByteLens change: the stock "highest" lets a standard user start it, and then fail to write.
+  RequestExecutionLevel admin
 !endif
 
 !if "${INSTALLMODE}" == "currentUser"
@@ -111,7 +112,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-; ByteLens change, the only one to cargo-packager 0.11.8's template: the stock header leaves a
+; ByteLens change to cargo-packager 0.11.8's template, like the others marked so: the stock header leaves a
 ; 150px picture slot, so shrink it to a square and start the title right after it.
 !macro MoveHeaderText ID
   GetDlgItem $0 $HWNDPARENT ${ID}
@@ -417,6 +418,14 @@ Function .onInit
 
   !insertmacro SetContext
 
+  ; ByteLens change: up to 0.4.1 it was installed for one user, in a folder any program can
+  ; change. The updater passes that folder on, so use the normal one instead.
+  ReadRegStr $R8 HKCU "${MANUPRODUCTKEY}" ""
+  ${If} $R8 != ""
+  ${AndIf} $R8 == $INSTDIR
+    StrCpy $INSTDIR ""
+  ${EndIf}
+
   ${If} $INSTDIR == ""
     ; Set default install location
     !if "${INSTALLMODE}" == "perMachine"
@@ -499,6 +508,42 @@ SectionEnd
   app_check_done:
 !macroend
 
+; ByteLens change: removes the copy that versions up to 0.4.1 installed for one user. Its own
+; uninstaller is not used: this runs as administrator, and any program could have replaced it.
+!macro RemovePerUserCopy
+  ReadRegStr $R8 HKCU "${MANUPRODUCTKEY}" ""
+  ${If} $R8 != ""
+    SetShellVarContext current
+    ${If} ${FileExists} "$DESKTOP\${PRODUCTNAME}.lnk"
+      Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+      SetShellVarContext all
+      Call CreateDesktopShortcut
+      SetShellVarContext current
+    ${EndIf}
+    Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCTNAME}\${PRODUCTNAME}.lnk"
+    RMDir "$SMPROGRAMS\${PRODUCTNAME}"
+    !insertmacro SetContext
+
+    ${If} $R8 != $INSTDIR
+      Delete "$R8\${MAINBINARYNAME}.exe"
+      Delete "$R8\LICENSE.txt"
+      Delete "$R8\THIRD-PARTY-LICENSES.txt"
+      Delete "$R8\uninstall.exe"
+      RMDir "$R8"
+    ${EndIf}
+    DeleteRegKey HKCU "${UNINSTKEY}"
+    DeleteRegValue HKCU "${MANUPRODUCTKEY}" ""
+
+    ; Keep "Start with Windows" on, for the new place. ByteLens turns this entry into a task when
+    ; it next starts as administrator: see src/core/startup.rs.
+    ReadRegStr $R9 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ${If} $R9 != ""
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --startup"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -577,6 +622,8 @@ Section Install
       Call CreateDesktopShortcut
       Call CreateStartMenuShortcut
   shortcuts_done:
+
+  !insertmacro RemovePerUserCopy
 
   ; Auto close this page for passive mode
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
@@ -664,7 +711,11 @@ Section Uninstall
 
   DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
 
-  ; Remove the "Start with Windows" entry
+  ; Remove the "Start with Windows" task, named in src/core/startup.rs, and the entry that
+  ; versions up to 0.4.1 used instead
+  ReadEnvStr $R0 USERNAME
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /F /TN "ByteLens $R0"'
+  Pop $R0
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
 
   ; Delete app data

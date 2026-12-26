@@ -6,11 +6,12 @@ use std::time::Instant;
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Sense, Ui, WidgetInfo, pos2, vec2};
 
 use super::history::{self, DAYS, Day, Part};
-use super::view::{header, mono, rows, text};
+use super::view::{header, mono, rows, text, waiting_rows};
 use crate::core::format::format_bytes;
 use crate::core::worker::Worker;
 use crate::ui::theme;
 use crate::ui::widgets::icon;
+use crate::ui::widgets::skeleton::skeleton;
 
 enum Message {
     Part(Part),
@@ -53,10 +54,12 @@ pub struct History {
     /// Newest first, filling up while loading.
     days: Vec<Day>,
     last_24_hours: Option<Day>,
-    /// (received, sent) from power-on until ByteLens started. Read once: live counting takes over from there.
-    before_start: Option<(u64, u64)>,
+    /// (received, sent) from power-on until ByteLens started. Live counting takes over from there.
+    pub before_start: Option<(u64, u64)>,
+    /// When that was. Kept on a refresh, or data counted live since would be added twice.
+    started: Option<i64>,
     range: Range,
-    done: bool,
+    pub done: bool,
     /// When the records on screen were asked for; they do not update by themselves.
     read_at: Option<Instant>,
     error: Option<String>,
@@ -73,20 +76,15 @@ impl History {
         self.read_at = Some(Instant::now());
         self.error = None;
         self.incomplete = false;
+        let started = *self.started.get_or_insert_with(history::now);
         let ctx = ctx.clone();
         self.worker = Some(Worker::spawn(
             move || ctx.request_repaint(),
-            |cancel, send| {
-                let result = history::load(cancel, &|part| send(Message::Part(part)));
+            move |cancel, send| {
+                let result = history::load(started, cancel, &|part| send(Message::Part(part)));
                 send(Message::Done(result.map_err(|e| e.to_string())));
             },
         ));
-    }
-
-    /// (received, sent) from power-on until ByteLens started, or what to show instead.
-    pub fn before_start(&self) -> Result<(u64, u64), &'static str> {
-        self.before_start
-            .ok_or(if self.done { "\u{2014}" } else { "Reading..." })
     }
 
     pub fn poll(&mut self) {
@@ -94,8 +92,8 @@ impl History {
         for message in worker.messages.try_iter() {
             match message {
                 Message::Part(Part::Day(day)) => self.days.push(day),
-                Message::Part(Part::SinceTurnedOn(day)) => {
-                    self.before_start.get_or_insert(of_day(&day, None));
+                Message::Part(Part::BeforeStart(day)) => {
+                    self.before_start = Some(of_day(&day, None));
                 }
                 Message::Part(Part::Last24Hours(day)) => self.last_24_hours = Some(day),
                 Message::Done(result) => {
@@ -224,7 +222,12 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
         let message = format!("Windows would not give its usage records: {error}");
         ui.colored_label(ui.visuals().error_fg_color, message);
     } else if days.is_empty() {
-        ui.label("Reading Windows' usage records...");
+        if range.len() == 1 {
+            skeleton(ui, "Download 888.8 MB  Upload 888.8 MB");
+        } else {
+            bars(days, range.len(), None, ui);
+        }
+        waiting_rows(&table_header(ui), ui);
     } else if days.len() == range.len() && all == 0 {
         ui.label("Windows has no usage records for this period.");
     } else {
@@ -248,13 +251,17 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
     }
 }
 
-/// Oldest on the left, with room for `slots` days. Days not read yet leave their place empty.
+/// Oldest on the left, with room for `slots` days. Days not read yet are a stub.
 fn bars(days: &[Day], slots: usize, app: Option<&str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let values: Vec<_> = days.iter().map(|d| of_day(d, app)).collect();
     let top = values.iter().map(|v| v.0 + v.1).max().unwrap_or(0).max(1);
     ui.horizontal(|ui| {
-        ui.small(format!("Tallest day {}", format_bytes(top)));
+        if days.is_empty() {
+            skeleton(ui, RichText::new("Tallest day 888.8 MB").small());
+        } else {
+            ui.small(format!("Tallest day {}", format_bytes(top)));
+        }
         // The bar colors, named.
         ui.colored_label(p.primary, "Download");
         ui.colored_label(p.secondary, "Upload");
@@ -293,10 +300,25 @@ fn bars(days: &[Day], slots: usize, app: Option<&str>, ui: &mut Ui) {
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &label));
         response.on_hover_text(label);
     }
+    for back in days.len()..slots {
+        let left = rect.left() + step * (slots - 1 - back) as f32;
+        let stub = egui::Rect::from_min_max(
+            pos2(left + 2.0, rect.bottom() - 16.0),
+            pos2(left + step - 2.0, rect.bottom()),
+        );
+        ui.painter().rect_filled(stub, 2.0, p.container_high);
+    }
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
         egui::Stroke::new(1.0, p.outline_variant),
     );
+}
+
+fn table_header(ui: &mut Ui) -> [f32; 3] {
+    header(
+        ui,
+        [("Application", 0.6), ("Download", 0.2), ("Upload", 0.2)],
+    )
 }
 
 fn table(apps: &[(&str, (u64, u64))], needle: &str, ui: &mut Ui) {
@@ -304,10 +326,7 @@ fn table(apps: &[(&str, (u64, u64))], needle: &str, ui: &mut Ui) {
         .iter()
         .filter(|a| a.0.to_lowercase().contains(needle))
         .collect();
-    let [app, down, up] = header(
-        ui,
-        [("Application", 0.6), ("Download", 0.2), ("Upload", 0.2)],
-    );
+    let [app, down, up] = table_header(ui);
     rows(ui, found.len(), |ui, i| {
         let &(name, (received, sent)) = found[i];
         text(ui, app, name);
@@ -319,6 +338,16 @@ fn table(apps: &[(&str, (u64, u64))], needle: &str, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_keeps_the_time_live_counting_started() {
+        let mut history = History {
+            started: Some(5),
+            ..History::default()
+        };
+        history.load(&egui::Context::default());
+        assert_eq!(history.started, Some(5));
+    }
 
     #[test]
     fn age_reads_in_minutes_then_hours() {

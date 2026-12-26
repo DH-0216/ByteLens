@@ -56,19 +56,16 @@ impl Since {
 
 impl Data {
     /// (received, sent) since the chosen start. `before_start` is what the PC had already used
-    /// when ByteLens started, or what to show while that is unknown.
-    pub fn used<'a>(
-        &self,
-        since: Since,
-        before_start: Result<(u64, u64), &'a str>,
-    ) -> Result<(u64, u64), &'a str> {
+    /// when ByteLens started, if known.
+    pub fn used(&self, since: Since, before_start: Option<(u64, u64)>) -> Option<(u64, u64)> {
         match since {
             Since::PcStart => before_start.map(|b| (b.0 + self.moved.0, b.1 + self.moved.1)),
-            Since::AppStart => Ok(self.moved),
-            Since::Connection => Ok(self
-                .adapters
-                .iter()
-                .fold((0, 0), |sum, a| (sum.0 + a.received, sum.1 + a.sent))),
+            Since::AppStart => Some(self.moved),
+            Since::Connection => Some(
+                self.adapters
+                    .iter()
+                    .fold((0, 0), |sum, a| (sum.0 + a.received, sum.1 + a.sent)),
+            ),
         }
     }
 
@@ -167,9 +164,10 @@ fn sample(
     while !cancel.load(Ordering::Relaxed) {
         let now = Instant::now();
         let adapters = adapters::adapters();
-        let connections = connections::connections();
+        let running = connections::process_names();
+        let connections = connections::connections(&running);
         let traffic = totals.map(|totals| {
-            names.extend(connections::process_names());
+            names.extend(running);
             std::mem::take(&mut *totals.lock().unwrap_or_else(|e| e.into_inner()))
         });
         {
@@ -222,10 +220,10 @@ mod tests {
             }],
             ..Data::default()
         };
-        assert_eq!(data.used(Since::PcStart, Ok((100, 10))), Ok((105, 12)));
-        assert_eq!(data.used(Since::PcStart, Err("...")), Err("..."));
-        assert_eq!(data.used(Since::AppStart, Err("...")), Ok((5, 2)));
-        assert_eq!(data.used(Since::Connection, Err("...")), Ok((3, 1)));
+        assert_eq!(data.used(Since::PcStart, Some((100, 10))), Some((105, 12)));
+        assert_eq!(data.used(Since::PcStart, None), None);
+        assert_eq!(data.used(Since::AppStart, None), Some((5, 2)));
+        assert_eq!(data.used(Since::Connection, None), Some((3, 1)));
     }
 
     #[test]

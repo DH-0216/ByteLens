@@ -8,6 +8,8 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
+use windows_sys::Win32::System::IO::DeviceIoControl;
+
 pub struct Health {
     pub model: String,
     /// "NVMe SSD", "USB HDD"
@@ -95,20 +97,6 @@ pub fn read() -> HashMap<char, Health> {
 /// One block of a disk's own log.
 type Log = [u8; 512];
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn DeviceIoControl(
-        device: *mut std::ffi::c_void,
-        code: u32,
-        input: *const u32,
-        input_size: u32,
-        output: *mut u8,
-        output_size: u32,
-        returned: *mut u32,
-        overlapped: *mut std::ffi::c_void,
-    ) -> i32;
-}
-
 /// The SMART / Health log straight from an NVMe disk. None for every other kind.
 fn nvme_log(disk: u32) -> Option<Log> {
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
@@ -132,9 +120,9 @@ fn nvme_log(disk: u32) -> Option<Log> {
         DeviceIoControl(
             device.as_raw_handle(),
             IOCTL_STORAGE_QUERY_PROPERTY,
-            QUERY.as_ptr(),
+            QUERY.as_ptr().cast(),
             size_of_val(&QUERY) as u32,
-            answer.as_mut_ptr(),
+            answer.as_mut_ptr().cast(),
             answer.len() as u32,
             &mut returned,
             std::ptr::null_mut(),
@@ -180,7 +168,7 @@ fn ata_read(device: &File, command: u8, feature: u8, lba: [u8; 3]) -> Option<Log
             IOCTL_SCSI_PASS_THROUGH,
             data.cast(),
             size,
-            data,
+            data.cast(),
             size,
             &mut returned,
             std::ptr::null_mut(),

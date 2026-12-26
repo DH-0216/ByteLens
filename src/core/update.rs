@@ -4,9 +4,7 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
@@ -16,8 +14,8 @@ use windows::core::{HSTRING, h};
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
-use super::http;
 use super::worker::Worker;
+use super::{admin, http};
 
 const LATEST: &str = "https://api.github.com/repos/DH-0216/ByteLens/releases/latest";
 
@@ -134,13 +132,12 @@ impl Updater {
     /// Starts the installer, which replaces ByteLens and opens it again. Returns true when
     /// ByteLens must close to let it work.
     pub fn install(&mut self) -> bool {
-        match installer().and_then(|mut command| command.spawn()) {
-            Ok(_) => true,
-            Err(e) => {
-                self.status = Status::Failed(format!("Could not start the installer: {e}"));
-                false
-            }
+        // The installer needs administrator rights, and ByteLens may run without them.
+        let started = admin::run_as_admin(setup_path().as_os_str(), &installer_options());
+        if !started {
+            self.status = Status::Failed("Windows did not start the installer.".into());
         }
+        started
     }
 }
 
@@ -148,20 +145,19 @@ fn setup_path() -> PathBuf {
     std::env::temp_dir().join("ByteLens-update-setup.exe")
 }
 
-fn installer() -> io::Result<Command> {
-    let mut command = Command::new(setup_path());
+fn installer_options() -> String {
     // Progress bar only, no questions; no new shortcuts; open ByteLens when done.
-    command.args(["/P", "/NS", "/R"]);
-    let exe = std::env::current_exe()?;
-    // Update this copy, even if another account's administrator rights are in use. A copy that
-    // was not installed is left alone, and the normal folder is used.
-    if let Some(folder) = exe.parent()
+    let mut options = "/P /NS /R".to_owned();
+    // Update this copy, wherever it was installed. A copy that was not installed is left alone,
+    // and the normal folder is used.
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(folder) = exe.parent()
         && folder.join("uninstall.exe").exists()
     {
         // The installer wants this last and without quotes.
-        command.raw_arg(format!("/D={}", folder.display()));
+        options.push_str(&format!(" /D={}", folder.display()));
     }
-    Ok(command)
+    options
 }
 
 /// The latest release if it is newer than this version.

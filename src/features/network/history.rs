@@ -27,8 +27,8 @@ pub struct Day {
 }
 
 pub enum Part {
-    /// From the PC's last power-on up to now, under today's date.
-    SinceTurnedOn(Day),
+    /// From the PC's last power-on until ByteLens started, under today's date.
+    BeforeStart(Day),
     Day(Day),
     /// The 24 hours up to now, under today's date.
     Last24Hours(Day),
@@ -39,6 +39,14 @@ fn ticks(time: &SYSTEMTIME) -> u64 {
     // SAFETY: both pointers are valid; an impossible date leaves zero.
     unsafe { SystemTimeToFileTime(time, &mut out) };
     u64::from(out.dwHighDateTime) << 32 | u64::from(out.dwLowDateTime)
+}
+
+/// The current time in UTC.
+pub fn now() -> i64 {
+    let mut now = SYSTEMTIME::default();
+    // SAFETY: writes the current time.
+    unsafe { GetSystemTime(&mut now) };
+    ticks(&now) as i64
 }
 
 /// The local date `back` days before today (-1 is tomorrow), and the UTC time it starts.
@@ -116,11 +124,16 @@ fn app_name(id: &str) -> &str {
 }
 
 /// Hands the last [`DAYS`] days to `publish`, newest first, summed over every saved network.
-/// The time since power-on comes first and the last 24 hours follow today. Both need a query
+/// The time from power-on until `started`, when ByteLens began to count by itself, comes first
+/// and the last 24 hours follow today. Both need a query
 /// of their own: they can span several dates.
 /// A full load can take half a minute, so each part is shown as soon as it is read.
 /// Returns true if some network could not be read, so the totals may be low.
-pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Part)) -> windows::core::Result<bool> {
+pub fn load(
+    started: i64,
+    cancel: &AtomicBool,
+    publish: &dyn Fn(Part),
+) -> windows::core::Result<bool> {
     let profiles: Vec<_> = NetworkInformation::GetConnectionProfiles()?
         .into_iter()
         .collect();
@@ -129,13 +142,9 @@ pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Part)) -> windows::core::Resul
         Shared: TriStates::DoNotCare,
     };
     let mut today = SYSTEMTIME::default();
-    let mut now = SYSTEMTIME::default();
-    // SAFETY: both write the current time, the second in UTC.
-    unsafe {
-        GetLocalTime(&mut today);
-        GetSystemTime(&mut now);
-    }
-    let now = ticks(&now) as i64;
+    // SAFETY: writes the current time.
+    unsafe { GetLocalTime(&mut today) };
+    let now = now();
     let at = |time| DateTime {
         UniversalTime: time,
     };
@@ -148,8 +157,9 @@ pub fn load(cancel: &AtomicBool, publish: &dyn Fn(Part)) -> windows::core::Resul
         .collect();
     let last_24_hours = (Part::Last24Hours as _, today, at(now - DAY as i64), at(now));
     parts.insert(1, last_24_hours);
-    if let Some(start) = turned_on() {
-        parts.insert(0, (Part::SinceTurnedOn as _, today, start, at(now)));
+    // Waking from hibernation can count as a later power-on. The first answer still holds then.
+    if let Some(start) = turned_on().filter(|on| on.UniversalTime < started) {
+        parts.insert(0, (Part::BeforeStart as _, today, start, at(started)));
     }
 
     // The same program can be recorded with different capitals; the first spelling wins.
@@ -255,9 +265,9 @@ mod tests {
     fn reads_windows_records() {
         let started = std::time::Instant::now();
         let days = std::cell::RefCell::new(Vec::new());
-        load(&AtomicBool::new(false), &|part| match part {
+        load(now(), &AtomicBool::new(false), &|part| match part {
             Part::Day(day) => days.borrow_mut().push(day),
-            Part::SinceTurnedOn(day) | Part::Last24Hours(day) => {
+            Part::BeforeStart(day) | Part::Last24Hours(day) => {
                 let bytes: u64 = day.apps.values().map(|a| a.0 + a.1).sum();
                 println!("since power-on, then last 24 hours: {bytes} bytes");
             }
