@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use windows_sys::Win32::UI::Shell;
@@ -14,6 +15,11 @@ use crate::core::settings::{Shared, Unit};
 use crate::core::worker::Worker;
 use crate::core::{shell, startup};
 use crate::ui::widgets::icon::Icon;
+
+/// How often the drives page reads the free space again, and which drives there are.
+const DRIVES_EVERY: Duration = Duration::from_secs(5);
+/// Slower to read, and it changes less.
+const HEALTH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub enum Message {
     Progress(Progress),
@@ -67,6 +73,10 @@ pub struct DiskState {
     /// By drive letter. None until first read.
     pub health: Option<HashMap<char, Health>>,
     health_reader: Option<Worker<HashMap<char, Health>>>,
+    /// When the last reading was started. None asks for a new one.
+    health_asked: Option<Instant>,
+    drives_reader: Option<Worker<Vec<Drive>>>,
+    drives_asked: Option<Instant>,
     /// The drive being speed tested. Dropping the worker stops the test.
     pub testing: Option<(String, Worker<SpeedMessage>)>,
     /// Last speed test of each drive, or why it failed.
@@ -120,6 +130,9 @@ impl DiskState {
             other_folder: false,
             health: None,
             health_reader: None,
+            health_asked: None,
+            drives_reader: None,
+            drives_asked: None,
             testing: None,
             speeds: HashMap::new(),
             default_min,
@@ -150,7 +163,7 @@ impl DiskState {
         self.drives = scanner::drives();
         self.show_drives = false;
         // A scan and a speed test would slow each other down.
-        self.testing = None;
+        self.stop_test();
         self.scanned = root.clone();
         self.scanned_min = min;
         self.rows.clear();
@@ -173,11 +186,49 @@ impl DiskState {
 
     /// Reads the disks again, keeping the old values on screen until the new ones arrive.
     pub fn read_health(&mut self, ctx: &egui::Context) {
+        self.health_asked = Some(Instant::now());
         let ctx = ctx.clone();
         self.health_reader = Some(Worker::spawn(
             move || ctx.request_repaint(),
             |_, send| send(health::read()),
         ));
+    }
+
+    /// Off the UI thread, as a sleeping or disconnected drive can take seconds to answer.
+    fn refresh_drives(&mut self, ctx: &egui::Context) {
+        if let Some(reader) = &self.drives_reader {
+            let Ok(drives) = reader.messages.try_recv() else {
+                return;
+            };
+            self.drives_reader = None;
+            if !drives
+                .iter()
+                .map(|d| &d.root)
+                .eq(self.drives.iter().map(|d| &d.root))
+            {
+                self.health_asked = None;
+            }
+            self.drives = drives;
+        }
+        if self
+            .drives_asked
+            .is_none_or(|t| t.elapsed() >= DRIVES_EVERY)
+        {
+            self.drives_asked = Some(Instant::now());
+            let wake = ctx.clone();
+            self.drives_reader = Some(Worker::spawn(
+                move || wake.request_repaint(),
+                |_, send| send(scanner::drives()),
+            ));
+        }
+        ctx.request_repaint_after(DRIVES_EVERY);
+    }
+
+    /// Stops a running speed test. Half a result would look like a finished one, so it goes too.
+    pub fn stop_test(&mut self) {
+        if let Some((root, _)) = self.testing.take() {
+            self.speeds.remove(&root);
+        }
     }
 
     pub fn test_speed(&mut self, root: String, ctx: &egui::Context) {
@@ -210,11 +261,17 @@ impl DiskState {
         self.testing = Some((root, worker));
     }
 
-    /// Collects finished health readings and speed tests.
+    /// Keeps the drives page up to date, and collects finished speed tests.
     pub fn poll_drives(&mut self, ctx: &egui::Context) {
-        if self.health.is_none() && self.health_reader.is_none() {
+        // A test reads the health when it is done.
+        if self.testing.is_none()
+            && self
+                .health_asked
+                .is_none_or(|t| t.elapsed() >= HEALTH_EVERY)
+        {
             self.read_health(ctx);
         }
+        self.refresh_drives(ctx);
         if let Some(reader) = &self.health_reader
             && let Ok(health) = reader.messages.try_recv()
         {
@@ -308,6 +365,35 @@ mod tests {
     use super::super::model::FileInfo;
     use super::*;
     use crate::core::settings::Settings;
+
+    #[test]
+    fn a_drive_plugged_in_later_shows_up_and_its_health_is_read() {
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        state.drives.clear();
+        state.health_asked = Some(Instant::now());
+        let ctx = egui::Context::default();
+        let started = Instant::now();
+        while state.drives.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            state.poll_drives(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(state.health_asked.is_none());
+    }
+
+    #[test]
+    fn a_scan_stops_a_speed_test_and_drops_its_half_result() {
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        let half = || Ok(Speeds::default());
+        state.speeds = HashMap::from([("C:\\".into(), half()), ("D:\\".into(), half())]);
+        state.testing = Some(("C:\\".into(), Worker::spawn(|| {}, |_, _| {})));
+        let missing = std::env::temp_dir().join("bytelens-no-such-folder");
+        state.target = missing.to_string_lossy().into_owned();
+        state.start(&egui::Context::default());
+        assert!(state.testing.is_none());
+        // The finished result of the other drive stays.
+        assert_eq!(state.speeds.keys().collect::<Vec<_>>(), ["D:\\"]);
+    }
 
     #[test]
     fn rows_are_filtered_and_sorted() {

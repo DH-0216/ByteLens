@@ -34,9 +34,9 @@ const DRIVE_CARD: f32 = 420.0;
 /// Size of the ring on a drive card.
 const RING: f32 = 96.0;
 
-/// The filter box in the page header.
+/// The filter box in the page header. The drives page has no files to filter.
 pub fn filter(state: &mut DiskState, ui: &mut Ui) {
-    if search(ui, &mut state.filter, "Filter files or paths...") {
+    if !state.show_drives && search(ui, &mut state.filter, "Filter files or paths...") {
         state.refresh_rows();
     }
 }
@@ -113,10 +113,7 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
             state.start(ui.ctx());
         }
         Some((Action::Test, root)) => state.test_speed(root, ui.ctx()),
-        Some((Action::Cancel, root)) => {
-            state.testing = None;
-            state.speeds.remove(&root);
-        }
+        Some((Action::Cancel, _)) => state.stop_test(),
         None => {}
     }
 }
@@ -179,9 +176,12 @@ fn scan_card(state: &mut DiskState, ui: &mut Ui) {
                     field.request_focus();
                 }
                 start |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let text = RichText::new("Scan folder").color(p.background);
+                let text = RichText::new("Scan folder").variation("wght", 600.0);
+                let button = Button::new(text.color(p.background)).fill(p.primary);
+                let size = egui::vec2(ui.available_width(), BUTTON);
                 let ready = !state.target.trim().is_empty();
-                start |= wide_button(ui, text, p.primary, ready).clicked();
+                let button = ui.add_enabled_ui(ready, |ui| ui.add_sized(size, button));
+                start |= button.inner.clicked();
             });
         }
     });
@@ -510,16 +510,6 @@ fn drive_facts(ui: &mut Ui, root: &str, facts: &[Fact]) {
                 ui.end_row();
             }
         });
-}
-
-fn wide_button(ui: &mut Ui, text: RichText, fill: Color32, enabled: bool) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), BUTTON);
-    let button = Button::new(text.variation("wght", 600.0)).fill(fill);
-    let centered = Layout::top_down(Align::Center);
-    ui.with_layout(centered, |ui| {
-        ui.add_enabled(enabled, button.min_size(size))
-    })
-    .inner
 }
 
 /// Shows or hides the speed test results. Starting a test opens them.

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
+
 use super::model::FileInfo;
 
 #[derive(Default, Clone)]
@@ -119,17 +121,6 @@ pub struct Drive {
     pub root: String,
     pub used: u64,
     pub total: u64,
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetLogicalDrives() -> u32;
-    fn GetDiskFreeSpaceExW(
-        path: *const u16,
-        free_to_caller: *mut u64,
-        total: *mut u64,
-        free: *mut u64,
-    ) -> i32;
 }
 
 /// Drives that are ready (an empty card reader is left out).
