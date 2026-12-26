@@ -4,14 +4,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use windows_sys::Win32::UI::Shell;
 
 use super::health::{self, Health};
 use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{self, Speeds};
 use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
-use crate::core::startup;
 use crate::core::worker::Worker;
+use crate::core::{shell, startup};
+use crate::ui::widgets::icon::Icon;
 
 pub enum Message {
     Progress(Progress),
@@ -58,6 +60,10 @@ pub struct DiskState {
     pub settings: Shared,
     /// Show the drives in place of the large file scan.
     pub show_drives: bool,
+    /// Name, icon and path of the user's own folders.
+    pub folders: Vec<(&'static str, Icon, String)>,
+    /// Show the field for any other folder.
+    pub other_folder: bool,
     /// By drive letter. None until first read.
     pub health: Option<HashMap<char, Health>>,
     health_reader: Option<Worker<HashMap<char, Health>>>,
@@ -67,6 +73,22 @@ pub struct DiskState {
     pub speeds: HashMap<String, Result<Speeds, String>>,
     /// The saved default last copied into the inputs.
     default_min: (u64, Unit),
+}
+
+fn folders() -> Vec<(&'static str, Icon, String)> {
+    [
+        ("Downloads", Icon::Download, Shell::FOLDERID_Downloads),
+        ("Desktop", Icon::Monitor, Shell::FOLDERID_Desktop),
+        ("Documents", Icon::FileText, Shell::FOLDERID_Documents),
+        ("Videos", Icon::Film, Shell::FOLDERID_Videos),
+        ("Pictures", Icon::Image, Shell::FOLDERID_Pictures),
+    ]
+    .into_iter()
+    .filter_map(|(name, icon, id)| {
+        let path = shell::known_folder(&id)?;
+        Some((name, icon, path.to_string_lossy().into_owned()))
+    })
+    .collect()
 }
 
 impl DiskState {
@@ -94,6 +116,8 @@ impl DiskState {
             scanned: PathBuf::new(),
             scanned_min: 0,
             settings,
+            folders: folders(),
+            other_folder: false,
             health: None,
             health_reader: None,
             testing: None,

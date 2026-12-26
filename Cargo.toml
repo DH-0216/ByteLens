@@ -47,6 +47,7 @@ features = [
     "Win32_System_Diagnostics_Etw",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
 ]
 
 # Builds the Windows setup.exe: cargo packager --release

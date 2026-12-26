@@ -7,7 +7,7 @@ use eframe::egui::{
     Stroke, Ui, WidgetInfo, pos2,
 };
 
-use super::history_view;
+use super::history_view::{self, History};
 use super::model::{Adapter, Connection};
 use super::state::{Data, HISTORY, NetworkState, Since, Tab};
 use super::traffic;
@@ -15,6 +15,7 @@ use crate::core::format::{format_bytes, format_count};
 use crate::ui::theme;
 use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::icon::{self, Icon};
+use crate::ui::widgets::skeleton::skeleton;
 use crate::ui::widgets::stat_card::{card, stat_card};
 
 pub(super) const ROW: f32 = 32.0;
@@ -31,14 +32,14 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
     let data = state.data.clone();
     let data = data.lock().unwrap_or_else(|e| e.into_inner());
     if !data.ready {
-        ui.label("Reading network adapters...");
+        waiting(ui);
         return;
     }
     if let Some(error) = &data.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
 
-    cards(&data, &mut state.since, state.history.before_start(), ui);
+    cards(&data, &mut state.since, &state.history, ui);
     ui.add_space(8.0);
     // The live chart gives its room to the history, which has its own.
     if state.tab != Tab::History {
@@ -90,6 +91,44 @@ pub fn page(state: &mut NetworkState, ui: &mut Ui) {
     }
 }
 
+/// The outline of the page until the first reading.
+fn waiting(ui: &mut Ui) {
+    ui.columns(4, |columns| {
+        for ui in columns {
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                skeleton(ui, RichText::new("Since PC start").small());
+                skeleton(ui, RichText::new("888.8 GB").monospace().size(22.0));
+                skeleton(ui, RichText::new("Across 88 apps").small());
+            });
+        }
+    });
+    ui.add_space(8.0);
+    card(ui).show(ui, |ui| {
+        skeleton(ui, "Throughput over the last 60 seconds");
+        ui.allocate_space(egui::vec2(ui.available_width(), 96.0));
+    });
+    ui.add_space(8.0);
+    skeleton(ui, "Apps  Connections  Adapters");
+    card(ui).inner_margin(12).show(ui, |ui| {
+        let width = ui.available_width();
+        ui.set_width(width);
+        waiting_rows(&[width * 0.6, width * 0.15, width * 0.15], ui);
+    });
+}
+
+/// Fills the rest of a table that is still being read.
+pub(super) fn waiting_rows(widths: &[f32], ui: &mut Ui) {
+    let row = ROW + ui.spacing().item_spacing.y;
+    for _ in 0..(ui.available_height() / row) as usize {
+        ui.horizontal(|ui| {
+            for &width in widths {
+                cell(ui, width, ROW, |ui| skeleton(ui, "888.8 MB"));
+            }
+        });
+    }
+}
+
 /// The History tab, shown as a clock icon.
 fn history_tab(ui: &mut Ui, tab: &mut Tab) {
     let selected = *tab == Tab::History;
@@ -115,16 +154,21 @@ fn history_tab(ui: &mut Ui, tab: &mut Tab) {
 }
 
 /// A card of one download and one upload figure under a title. As tall as a [`stat_card`].
-fn pair_card(ui: &mut Ui, title: impl FnOnce(&mut Ui) -> (String, String)) {
+/// `title` returns None while the figures are still being read.
+fn pair_card(ui: &mut Ui, title: impl FnOnce(&mut Ui) -> Option<(String, String)>) {
     let p = theme::palette(ui.visuals().dark_mode);
     card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let (down, up) = title(ui);
+        let (down, up) = title(ui).unzip();
         for (name, value, color) in [("Download", down, p.primary), ("Upload", up, p.secondary)] {
             let row = egui::vec2(ui.available_width(), 21.4);
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 ui.label(RichText::new(name).small().color(p.on_surface_variant));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let Some(value) = value else {
+                        skeleton(ui, RichText::new("888.8 MB").monospace().size(15.0));
+                        return;
+                    };
                     let value = RichText::new(value).monospace().size(15.0);
                     ui.label(value.variation("wght", 600.0).color(color));
                 });
@@ -165,8 +209,7 @@ fn since_picker(since: &mut Since, ui: &mut Ui) {
     });
 }
 
-/// `before_start` is the data used from power-on until ByteLens started, or a message.
-fn cards(data: &Data, since: &mut Since, before_start: Result<(u64, u64), &str>, ui: &mut Ui) {
+fn cards(data: &Data, since: &mut Since, history: &History, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let established: Vec<&Connection> = data
         .connections
@@ -185,9 +228,10 @@ fn cards(data: &Data, since: &mut Since, before_start: Result<(u64, u64), &str>,
     ui.columns(4, |columns| {
         pair_card(&mut columns[0], |ui| {
             since_picker(since, ui);
-            match data.used(*since, before_start) {
-                Ok((down, up)) => (format_bytes(down), format_bytes(up)),
-                Err(message) => (message.to_owned(), message.to_owned()),
+            match data.used(*since, history.before_start) {
+                Some((down, up)) => Some((format_bytes(down), format_bytes(up))),
+                None if history.done => Some(("\u{2014}".to_owned(), "\u{2014}".to_owned())),
+                None => None,
             }
         });
         pair_card(&mut columns[1], |ui| {
@@ -196,7 +240,7 @@ fn cards(data: &Data, since: &mut Since, before_start: Result<(u64, u64), &str>,
                     .small()
                     .color(p.on_surface_variant),
             );
-            (format_speed(down), format_speed(up))
+            Some((format_speed(down), format_speed(up)))
         });
         stat_card(
             &mut columns[2],
