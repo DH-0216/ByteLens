@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
 
 use super::model::FileInfo;
+use super::watch::stays;
 
 #[derive(Default, Clone)]
 pub struct Progress {
@@ -149,6 +150,8 @@ pub struct Drive {
     pub root: String,
     pub used: u64,
     pub total: u64,
+    /// Not a drive that can be unplugged.
+    pub built_in: bool,
 }
 
 /// Drives that are ready (an empty card reader is left out).
@@ -166,6 +169,7 @@ pub fn drives() -> Vec<Drive> {
                 GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free)
             };
             (ok != 0).then(|| Drive {
+                built_in: stays(Path::new(&root)),
                 root,
                 // A quota can make `total` smaller than `free`.
                 used: total.saturating_sub(free),

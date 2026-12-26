@@ -19,9 +19,8 @@ pub struct MyApp {
     /// Hide the window once it has opened: Windows started ByteLens, not the user.
     start_hidden: bool,
     backdrop: Backdrop,
-    /// What the glass was last set for: the backdrop, dark mode, and the Windows theme, as
-    /// winit resets the title bar when that changes.
-    glass_for: Option<(Backdrop, bool, Option<egui::Theme>)>,
+    /// What the glass was last set for: the backdrop and dark mode.
+    glass_for: Option<(Backdrop, bool)>,
 }
 
 impl MyApp {
@@ -53,10 +52,15 @@ impl MyApp {
     /// Matches the window to the chosen theme when that changes.
     fn sync_glass(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let dark = ctx.theme() == egui::Theme::Dark;
-        let system = ctx.input(|i| i.raw.system_theme);
         let chosen = self.settings.borrow().backdrop;
-        let wanted = Some((chosen, dark, system));
-        if self.glass_for == wanted {
+        let wanted = Some((chosen, dark));
+        let window = match frame.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(window)) => Some(window.hwnd.get() as _),
+            _ => None,
+        };
+        // winit goes back to the Windows theme whenever any Windows setting changes.
+        let reset = window.and_then(glass::is_dark).is_some_and(|is| is != dark);
+        if self.glass_for == wanted && !reset {
             return;
         }
         self.glass_for = wanted;
@@ -66,10 +70,8 @@ impl MyApp {
             Backdrop::Solid
         };
         theme::set_backdrop(ctx, self.backdrop);
-        if let Ok(handle) = frame.window_handle()
-            && let RawWindowHandle::Win32(window) = handle.as_raw()
-        {
-            glass::apply(window.hwnd.get() as _, self.backdrop, dark);
+        if let Some(window) = window {
+            glass::apply(window, self.backdrop, dark);
         }
     }
 

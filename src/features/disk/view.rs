@@ -18,6 +18,7 @@ use crate::ui::widgets::banner::banner;
 use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::ring::ring;
+use crate::ui::widgets::scan_button::scan_button;
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::skeleton::skeleton;
@@ -33,6 +34,8 @@ const DRIVE_CARD: f32 = 460.0;
 const RING: f32 = 110.0;
 /// Space between the edge of a drive card and what is on it.
 const PADDING: f32 = 14.0;
+/// Size of the round Scan button with its glow.
+const SCAN: f32 = 88.0;
 /// Height of the top row of a drive card, and size of its icon.
 const DRIVE_ICON: f32 = 36.0;
 
@@ -73,7 +76,7 @@ pub fn page(state: &mut DiskState, ui: &mut Ui) {
         Status::Empty => message(
             ui,
             "Find your largest files",
-            "Choose a drive or folder and a minimum size, then press Scan.",
+            "Choose a drive or folder, a file type and a minimum size, then press Scan.",
         ),
         Status::Scanning { progress, .. } => scanning(state, progress, ui),
         Status::Done(_) => results(state, ui),
@@ -91,9 +94,22 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     let sides = egui::Margin::symmetric(side as i8, 0);
     ScrollArea::vertical().show(ui, |ui| {
         egui::Frame::NONE.inner_margin(sides).show(ui, |ui| {
-            let about = "See what takes up space. Click a card for its largest files.";
-            section(ui, "Your files", about);
-            tiles_switch(state, ui);
+            ui.horizontal_top(|ui| {
+                // A small window has room for the title only.
+                let wide = ui.available_width() > 860.0;
+                let text = if wide { 180.0 } else { 124.0 };
+                let left = egui::vec2(ui.available_width() - text - SCAN - 32.0, SCAN);
+                ui.allocate_ui_with_layout(left, Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(left.x);
+                    let about = "See what takes up space. Click a card for its largest files.";
+                    section(ui, "Your files", about);
+                    tiles_switch(state, ui);
+                });
+                let right = egui::vec2(ui.available_width(), SCAN);
+                ui.allocate_ui_with_layout(right, Layout::right_to_left(Align::Center), |ui| {
+                    custom_scan(state, text, wide, ui);
+                });
+            });
             ui.add_space(4.0);
             if state.types_of.is_some() {
                 type_tiles(state, ui);
@@ -130,6 +146,7 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     match action {
         Some((Action::Scan, root)) => {
             state.target = root;
+            state.kind = None;
             state.start(ui.ctx());
         }
         Some((Action::Test, root)) => state.test_speed(root, ui.ctx()),
@@ -138,13 +155,52 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     }
 }
 
+/// Title and round button that open a custom scan, from right to left.
+fn custom_scan(state: &mut DiskState, width: f32, wide: bool, ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SCAN), egui::Sense::hover());
+    // More space before the button: a wide window has some left at the edge of the page.
+    let rect = rect.translate(egui::vec2(if wide { 10.0 } else { 0.0 }, 0.0));
+    if scan_button(ui, rect).clicked() {
+        state.open_scan();
+        // Draws the inputs at once.
+        ui.ctx().request_discard("open scan");
+    }
+    let size = egui::vec2(width, if wide { 44.0 } else { 22.0 });
+    ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+        heading(ui, "Custom scan");
+        if wide {
+            ui.label("Pick a drive, type and size.");
+        }
+    });
+}
+
 /// The title of a part of the drives page, and what it is for.
 fn section(ui: &mut Ui, title: &str, about: &str) {
+    heading(ui, title);
+    ui.label(about);
+    ui.add_space(8.0);
+}
+
+fn heading(ui: &mut Ui, title: &str) {
     let p = theme::palette(ui.visuals().dark_mode);
     let title = RichText::new(title).size(18.0).variation("wght", 600.0);
     ui.label(title.color(p.on_surface));
-    ui.label(about);
-    ui.add_space(8.0);
+}
+
+/// Which files a custom scan looks for.
+fn type_picker(ui: &mut Ui, kind: &mut Option<usize>) {
+    let name = |kind: Option<usize>| kind.map_or("All types", |i| TYPE_TILES[i].0);
+    egui::ComboBox::from_id_salt("type")
+        .width(92.0)
+        .icon(icon::dropdown)
+        .selected_text(name(*kind))
+        .show_ui(ui, |ui| {
+            for choice in std::iter::once(None).chain((0..TYPE_TILES.len()).map(Some)) {
+                ui.selectable_value(kind, choice, name(choice));
+            }
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
 /// Chooses what the tiles show: the user's own folders, or the file types on a drive.
@@ -710,10 +766,12 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
     card(ui).inner_margin(12).show(ui, |ui| {
         ui.spacing_mut().interact_size.y = 32.0;
         ui.horizontal(|ui| {
+            // What the other inputs leave in a small window.
+            let target = (ui.available_width() - 590.0).clamp(110.0, 220.0);
             ui.add_enabled_ui(!scanning, |ui| {
                 let label = ui.label("Target");
                 let edit = TextEdit::singleline(&mut state.target)
-                    .desired_width(220.0)
+                    .desired_width(target)
                     .font(egui::TextStyle::Monospace);
                 let response = ui.add(edit).labelled_by(label.id);
                 start |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -730,6 +788,8 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                 if menu.response.clicked() {
                     state.drives = scanner::drives();
                 }
+
+                type_picker(ui, &mut state.kind);
 
                 ui.add_space(8.0);
                 let label = ui.label("Minimum size");
@@ -836,6 +896,7 @@ fn scan_summary(state: &DiskState, report: &Report, ui: &mut Ui) {
 
 fn cards(state: &DiskState, report: &Report, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
+    let limit = format_bytes(state.scanned_min);
     let large = report.large;
     let share = 100.0 * large as f64 / report.progress.bytes.max(1) as f64;
     ui.columns(4, |columns| {
@@ -850,7 +911,10 @@ fn cards(state: &DiskState, report: &Report, ui: &mut Ui) {
             &mut columns[1],
             "Large files found",
             &format_count(report.files.len() as u64),
-            &format!("{} and above", format_bytes(state.scanned_min)),
+            &match state.scanned_kind {
+                Some(i) => format!("{} from {limit}", TYPE_TILES[i].0),
+                None => format!("{limit} and above"),
+            },
             None,
         );
         stat_card(
@@ -942,7 +1006,9 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
             ui.label(match state.title {
                 Some(_) if report.files.is_empty() => "No files found.",
                 Some(_) => "None of the files listed match the filter.",
-                None => "No files match. Lower the minimum size or clear the filter.",
+                None => {
+                    "No files match. Lower the minimum size, choose all types or clear the filter."
+                }
             });
             return;
         }

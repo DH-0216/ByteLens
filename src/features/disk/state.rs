@@ -83,6 +83,8 @@ pub struct DiskState {
     pub target: String,
     pub min_size: u64,
     pub unit: Unit,
+    /// The place in `types::TYPES` of the type a custom scan looks for. None for all files.
+    pub kind: Option<usize>,
     pub drives: Vec<Drive>,
     pub status: Status,
     pub filter: String,
@@ -93,6 +95,7 @@ pub struct DiskState {
     /// The folder and limit of the results on screen; the inputs may have changed since.
     pub scanned: PathBuf,
     pub scanned_min: u64,
+    pub scanned_kind: Option<usize>,
     /// What the results are of, if they are the largest files of a card that was clicked. None
     /// for a scan with a minimum size.
     pub title: Option<String>,
@@ -159,6 +162,7 @@ impl DiskState {
                 .unwrap_or_default(),
             min_size: default_min.0,
             unit: default_min.1,
+            kind: None,
             drives,
             status: Status::Empty,
             filter: String::new(),
@@ -167,6 +171,7 @@ impl DiskState {
             rows: Vec::new(),
             scanned: PathBuf::new(),
             scanned_min: 0,
+            scanned_kind: None,
             title: None,
             custom: false,
             settings,
@@ -197,6 +202,14 @@ impl DiskState {
         }
     }
 
+    /// Opens the inputs of a custom scan.
+    pub fn open_scan(&mut self) {
+        self.status = Status::Empty;
+        self.title = None;
+        self.kind = None;
+        self.show_drives = false;
+    }
+
     pub fn start(&mut self, ctx: &egui::Context) {
         let mut target = self.target.trim().trim_matches('"').replace('/', "\\");
         if target.is_empty() {
@@ -216,6 +229,7 @@ impl DiskState {
         let (name, _, path) = &self.folders[index];
         let (title, root) = (Some((*name).to_owned()), PathBuf::from(path));
         self.target = path.clone();
+        self.kind = None;
         self.scan(root, 0, title, ctx);
     }
 
@@ -228,6 +242,8 @@ impl DiskState {
         self.stop_counting();
         self.scanned = root.clone();
         self.scanned_min = min;
+        let kind = self.kind;
+        self.scanned_kind = kind;
         let listed = title.as_ref().map_or(usize::MAX, |_| types::LISTED);
         self.title = title;
         self.custom = false;
@@ -241,6 +257,10 @@ impl DiskState {
                     send(Message::Progress(p.clone()))
                 });
                 if let Ok(report) = &mut result {
+                    if kind.is_some() {
+                        report.files.retain(|f| types::type_of(&f.path) == kind);
+                        report.large = report.files.iter().map(|f| f.size).sum();
+                    }
                     report.files.truncate(listed);
                 }
                 send(Message::Done(result));
@@ -362,7 +382,8 @@ impl DiskState {
         ));
     }
 
-    /// Collects the file types of the drives, and counts the chosen drive the first time.
+    /// Collects the file types of the drives, and counts the drives that need it: the chosen one
+    /// at once, the others in the background.
     fn refresh_types(&mut self, ctx: &egui::Context) {
         // An unplugged drive may come back with other files.
         let drives = &self.drives;
@@ -381,16 +402,25 @@ impl DiskState {
                 }
             }
         }
-        let Some(root) = &self.types_of else { return };
-        if !self.drives.iter().any(|d| d.root == *root) {
+        if let Some(root) = &self.types_of
+            && !self.drives.iter().any(|d| d.root == *root)
+        {
             self.types_of = self.drives.first().map(|d| d.root.clone());
+        }
+        // It would slow a speed test down.
+        if self.testing.is_some() {
             return;
         }
-        let types = self.types.get(root);
-        let old = types.is_none_or(|t| t.ignored != self.settings.borrow().ignored);
-        // It would slow a speed test down.
-        if old && self.testing.is_none() {
-            self.read_types(root.clone(), ctx);
+        // One at a time, and after the folders, which are on screen first. A drive that can be
+        // unplugged waits until it is chosen: it could not be ejected during the count.
+        let idle = self.folder_reader.is_none() && !self.types.values().any(|t| t.counting);
+        let next = self.drives.iter().find(|drive| {
+            let types = self.types.get(&drive.root);
+            let old = types.is_none_or(|t| t.ignored != self.settings.borrow().ignored);
+            old && (self.types_of.as_ref() == Some(&drive.root) || (idle && drive.built_in))
+        });
+        if let Some(root) = next.map(|drive| drive.root.clone()) {
+            self.read_types(root, ctx);
         }
     }
 
@@ -438,6 +468,7 @@ impl DiskState {
         self.status = Status::Done(types[index].clone());
         self.scanned = PathBuf::from(root);
         self.title = Some(format!("{name} on {root}"));
+        self.kind = Some(index);
         self.custom = false;
         self.target = root.clone();
         self.show_drives = false;
@@ -656,6 +687,32 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_scan_can_look_for_one_type() {
+        let root = std::env::temp_dir().join(format!("bytelens-kind-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.mp4"), [0; 30]).unwrap();
+        std::fs::write(root.join("b.zip"), [0; 40]).unwrap();
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        state.target = root.to_string_lossy().into_owned();
+        state.min_size = 0;
+        for (kind, found) in [(None, (2, 70)), (Some(0), (1, 30)), (Some(1), (0, 0))] {
+            state.kind = kind;
+            state.start(&egui::Context::default());
+            let started = Instant::now();
+            while matches!(state.status, Status::Scanning { .. }) {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                state.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let Status::Done(report) = &state.status else {
+                panic!("no results");
+            };
+            assert_eq!((report.files.len(), report.large), found);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_folder_card_lists_files_of_any_size() {
         let root = std::env::temp_dir().join(format!("bytelens-card-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -685,6 +742,37 @@ mod tests {
     }
 
     #[test]
+    fn built_in_drives_are_counted_one_by_one_before_they_are_chosen() {
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        let missing = std::env::temp_dir().join("bytelens-no-such-drive");
+        let drive = |name: &str, built_in| Drive {
+            root: missing.join(name).to_string_lossy().into_owned(),
+            used: 0,
+            total: 0,
+            built_in,
+        };
+        state.drives = vec![drive("usb", false), drive("a", true), drive("b", true)];
+        let ctx = egui::Context::default();
+        state.folder_reader = Some(Worker::spawn(|| {}, |_, _| {}));
+        state.refresh_types(&ctx);
+        assert!(state.types.is_empty(), "the folders come first");
+        state.folder_reader = None;
+        state.refresh_types(&ctx);
+        assert_eq!(state.types.len(), 1);
+        let started = Instant::now();
+        while state.types.len() < 2 || state.types.values().any(|t| t.counting) {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            state.refresh_types(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        state.refresh_types(&ctx);
+        assert!(!state.types.contains_key(&state.drives[0].root));
+        state.types_of = Some(state.drives[0].root.clone());
+        state.refresh_types(&ctx);
+        assert!(state.types.contains_key(&state.drives[0].root));
+    }
+
+    #[test]
     fn file_types_of_a_drive_are_read_and_listed() {
         let root = std::env::temp_dir().join(format!("bytelens-drive-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -697,6 +785,7 @@ mod tests {
             root: name.clone(),
             used: 0,
             total: 0,
+            built_in: false,
         }];
         let ctx = egui::Context::default();
         // A drive that is gone gives way to the first one.
