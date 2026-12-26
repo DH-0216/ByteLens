@@ -10,7 +10,6 @@ use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{Speeds, TESTS};
 use super::state::{DiskState, Sort, Status};
 use crate::core::format::{format_bytes, format_count, format_file_time};
-use crate::core::settings::Unit;
 use crate::core::shell;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::banner::banner;
@@ -83,9 +82,20 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let mut action = None;
     ScrollArea::vertical().show(ui, |ui| {
-        let title = RichText::new("Your drives").size(18.0);
-        ui.label(title.variation("wght", 600.0).color(p.on_surface));
-        ui.label("Check drive health, test speed, or scan a whole drive.");
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                let title = RichText::new("Your drives").size(18.0);
+                ui.label(title.variation("wght", 600.0).color(p.on_surface));
+                ui.label("Check drive health, test speed, or scan a drive or folder.");
+            });
+            if matches!(state.status, Status::Done(_)) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Last results").clicked() {
+                        state.show_drives = false;
+                    }
+                });
+            }
+        });
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.x = 12.0;
         let width = ui.available_width();
@@ -118,32 +128,12 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     }
 }
 
-/// Finds large files: pick a size, then click a folder to scan it.
+/// The folders to find large files in: click one to scan it.
 fn scan_card(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let mut start = false;
     card(ui).stroke(Stroke::NONE).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let title = RichText::new("Find large files").size(18.0);
-                ui.label(title.variation("wght", 600.0).color(p.on_surface));
-                let text = RichText::new("Click a folder to scan it.");
-                ui.label(text.small().color(p.on_surface_variant));
-            });
-            ui.add_space(16.0);
-            size_chips(state, ui);
-            if matches!(state.status, Status::Done(_)) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Last results").clicked() {
-                        state.show_drives = false;
-                    }
-                });
-            }
-        });
-        ui.add_space(8.0);
-
         let mut opened = false;
         ui.columns(state.folders.len() + 1, |columns| {
             for (i, (ui, (name, icon, path))) in columns.iter_mut().zip(&state.folders).enumerate()
@@ -191,40 +181,6 @@ fn scan_card(state: &mut DiskState, ui: &mut Ui) {
     });
     if start {
         state.start(ui.ctx());
-    }
-}
-
-/// The smallest size to list, one click each.
-fn size_chips(state: &mut DiskState, ui: &mut Ui) {
-    let mut sizes = vec![
-        (100, Unit::Mb),
-        (500, Unit::Mb),
-        (1, Unit::Gb),
-        (5, Unit::Gb),
-    ];
-    let chosen = (state.min_size, state.unit);
-    let default = {
-        let saved = state.settings.borrow();
-        (saved.min_size, saved.unit)
-    };
-    // One more at most, or they do not fit: a size typed in the scan toolbar, else the default.
-    for size in [chosen, default] {
-        if sizes.len() == 4 && !sizes.contains(&size) {
-            sizes.push(size);
-        }
-    }
-    sizes.sort_by_key(|size| size.0.saturating_mul(size.1.bytes()));
-    theme::quiet_selection(ui);
-    ui.spacing_mut().button_padding.x = 10.0;
-    ui.label("At least");
-    for size in sizes {
-        let text = format!("{} {}", size.0, size.1.label());
-        let chip = Button::selectable(size == chosen, text)
-            .frame_when_inactive(true)
-            .corner_radius(16);
-        if ui.add(chip).clicked() {
-            (state.min_size, state.unit) = size;
-        }
     }
 }
 

@@ -106,7 +106,7 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
     // The header, and the heading below it.
     fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
     fill(244.0, 92.0, 98.0, 13.0, p.on_surface);
-    fill(244.0, 121.0, 355.0, 8.0, p.on_surface);
+    fill(244.0, 121.0, 372.0, 8.0, p.on_surface);
 
     // Two drives, one almost full.
     for (x, used, color) in [(244.0, 0.97, p.full), (676.0, 0.55, p.roomy)] {
@@ -134,26 +134,15 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
         }
     }
 
-    // The sizes and folders to find large files with.
-    painter.rect_filled(at(244.0, 391.0, 1012.0, 182.0), 2, fills.card);
-    fill(260.0, 411.0, 127.0, 14.0, p.on_surface);
-    fill(260.0, 434.0, 133.0, 8.0, p.on_surface_variant);
-    fill(631.0, 409.0, 50.0, 32.0, p.container_high);
-    for (x, color) in [
-        (485.0, p.on_surface_variant),
-        (562.0, p.on_surface_variant),
-        (641.0, p.secondary),
-        (699.0, p.on_surface_variant),
-    ] {
-        fill(x, 421.0, 32.0, 9.0, color);
-    }
+    // The folders to find large files in.
+    painter.rect_filled(at(244.0, 391.0, 1012.0, 128.0), 2, fills.card);
     for tile in 0..6 {
         let x = 260.0 + tile as f32 * 164.7;
-        let outline = at(x, 461.0, 156.7, 96.0);
+        let outline = at(x, 407.0, 156.7, 96.0);
         painter.rect_stroke(outline, 1.5, line, StrokeKind::Inside);
-        fill(x + 68.0, 475.0, 20.0, 20.0, p.primary);
-        fill(x + 46.0, 511.0, 64.0, 9.0, p.on_surface);
-        fill(x + 56.0, 532.0, 44.0, 8.0, p.on_surface_variant);
+        fill(x + 68.0, 421.0, 20.0, 20.0, p.primary);
+        fill(x + 46.0, 457.0, 64.0, 9.0, p.on_surface);
+        fill(x + 56.0, 478.0, 44.0, 8.0, p.on_surface_variant);
     }
     painter.rect_stroke(window, 2, line, StrokeKind::Outside);
 
