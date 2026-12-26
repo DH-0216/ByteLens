@@ -15,13 +15,19 @@ fn main() -> eframe::Result<()> {
         }
         std::path::absolute(&a).map_or(a, Into::into)
     });
+    // A folder to scan gets a window of its own.
+    let shared = argument.is_none() || core::startup::requested();
+    // Before asking for rights: the copy that is already running needs none to show its window.
+    if shared && core::instance::show_running() {
+        return Ok(());
+    }
     // Counting data and reading protected folders need admin rights, so ask on every launch.
     // If the Windows prompt is declined, carry on without them.
     if !core::admin::is_admin() && core::admin::restart_as_admin(argument.as_deref()) {
         return Ok(());
     }
-    // A folder to scan gets a window of its own.
-    if (argument.is_none() || core::startup::requested()) && core::instance::show_running() {
+    // Another copy may have started while Windows was asking.
+    if shared && !core::instance::claim() {
         return Ok(());
     }
 

@@ -49,6 +49,21 @@ pub fn now() -> i64 {
     ticks(&now) as i64
 }
 
+/// The current local time.
+fn today() -> SYSTEMTIME {
+    let mut today = SYSTEMTIME::default();
+    // SAFETY: writes the current time.
+    unsafe { GetLocalTime(&mut today) };
+    today
+}
+
+impl Day {
+    pub fn is_today(&self) -> bool {
+        let today = today();
+        (self.month, self.day) == (today.wMonth, today.wDay)
+    }
+}
+
 /// The local date `back` days before today (-1 is tomorrow), and the UTC time it starts.
 /// Converting each midnight on its own keeps days right across a clock change.
 fn midnight(today: &SYSTEMTIME, back: i64) -> (SYSTEMTIME, DateTime) {
@@ -129,8 +144,10 @@ fn app_name(id: &str) -> &str {
 /// of their own: they can span several dates.
 /// A full load can take half a minute, so each part is shown as soon as it is read.
 /// Returns true if some network could not be read, so the totals may be low.
+/// Without `all`, only today and the last 24 hours are read.
 pub fn load(
     started: i64,
+    all: bool,
     cancel: &AtomicBool,
     publish: &dyn Fn(Part),
 ) -> windows::core::Result<bool> {
@@ -141,14 +158,12 @@ pub fn load(
         Roaming: TriStates::DoNotCare,
         Shared: TriStates::DoNotCare,
     };
-    let mut today = SYSTEMTIME::default();
-    // SAFETY: writes the current time.
-    unsafe { GetLocalTime(&mut today) };
+    let today = today();
     let now = now();
     let at = |time| DateTime {
         UniversalTime: time,
     };
-    let mut parts: Vec<_> = (0..DAYS as i64)
+    let mut parts: Vec<_> = (0..if all { DAYS as i64 } else { 1 })
         .map(|back| {
             let (date, start) = midnight(&today, back);
             let (_, end) = midnight(&today, back - 1);
@@ -158,7 +173,7 @@ pub fn load(
     let last_24_hours = (Part::Last24Hours as _, today, at(now - DAY as i64), at(now));
     parts.insert(1, last_24_hours);
     // Waking from hibernation can count as a later power-on. The first answer still holds then.
-    if let Some(start) = turned_on().filter(|on| on.UniversalTime < started) {
+    if all && let Some(start) = turned_on().filter(|on| on.UniversalTime < started) {
         parts.insert(0, (Part::BeforeStart as _, today, start, at(started)));
     }
 
@@ -265,7 +280,7 @@ mod tests {
     fn reads_windows_records() {
         let started = std::time::Instant::now();
         let days = std::cell::RefCell::new(Vec::new());
-        load(now(), &AtomicBool::new(false), &|part| match part {
+        load(now(), true, &AtomicBool::new(false), &|part| match part {
             Part::Day(day) => days.borrow_mut().push(day),
             Part::BeforeStart(day) | Part::Last24Hours(day) => {
                 let bytes: u64 = day.apps.values().map(|a| a.0 + a.1).sum();

@@ -1,6 +1,7 @@
 //! Scanning logic (no UI code). Only reads directory listings; never opens or changes files.
 
 use std::collections::HashSet;
+use std::fs::{DirEntry, Metadata};
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ pub struct Progress {
     pub current: PathBuf,
 }
 
+#[derive(Clone)]
 pub struct Report {
     pub files: Vec<FileInfo>,
     /// Sum of `files`, so the UI does not add them up every frame.
@@ -32,8 +34,19 @@ pub struct Report {
 /// Online-only cloud files (offline, or downloaded on open) take almost no disk space.
 const NOT_ON_DISK: u32 = 0x1000 | 0x40_0000;
 
-/// Fails only if `root` itself cannot be listed.
-// shortcut: one thread; split top-level folders across threads if whole-drive scans feel slow.
+/// Windows paths ignore case, and a trailing slash means nothing.
+pub fn folder_key(path: &str) -> String {
+    path.trim_end_matches('\\').to_lowercase()
+}
+
+/// The space a file takes, and when it was changed.
+pub fn size_on_disk(data: &Metadata) -> (u64, u64) {
+    let online_only = data.file_attributes() & NOT_ON_DISK != 0;
+    let size = if online_only { 0 } else { data.len() };
+    (size, data.last_write_time())
+}
+
+/// Lists the files of at least `min_size`. Fails only if `root` itself cannot be listed.
 pub fn scan(
     root: &Path,
     min_size: u64,
@@ -42,12 +55,45 @@ pub fn scan(
     on_progress: &dyn Fn(&Progress),
 ) -> io::Result<Report> {
     let started = Instant::now();
-    // Windows paths ignore case, and a trailing slash means nothing.
-    let key = |path: &str| path.trim_end_matches('\\').to_lowercase();
-    let ignored: HashSet<String> = ignored.iter().map(|folder| key(folder)).collect();
-    let mut last_report = started;
-    let mut progress = Progress::default();
     let mut files = Vec::new();
+    let (progress, cancelled) = walk(
+        root,
+        ignored,
+        cancel,
+        on_progress,
+        &mut |entry, size, modified| {
+            if size >= min_size {
+                files.push(FileInfo {
+                    path: entry.path(),
+                    size,
+                    modified,
+                });
+            }
+        },
+    )?;
+    files.sort_by_key(|f| std::cmp::Reverse(f.size));
+    Ok(Report {
+        large: files.iter().map(|f| f.size).sum(),
+        files,
+        progress,
+        elapsed: started.elapsed(),
+        cancelled,
+    })
+}
+
+/// Calls `on_file` with each file, its size on disk and when it was changed. Returns the totals,
+/// and whether it was cancelled.
+// shortcut: one thread; split top-level folders across threads if whole-drive scans feel slow.
+pub fn walk(
+    root: &Path,
+    ignored: &[String],
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(&Progress),
+    on_file: &mut dyn FnMut(&DirEntry, u64, u64),
+) -> io::Result<(Progress, bool)> {
+    let ignored: HashSet<String> = ignored.iter().map(|f| folder_key(f)).collect();
+    let mut last_report = Instant::now();
+    let mut progress = Progress::default();
     std::fs::read_dir(root)?;
     // Paths only: an open listing per waiting folder would pile up handles.
     let mut pending = vec![root.to_path_buf()];
@@ -78,25 +124,15 @@ pub fn scan(
             }
             if kind.is_dir() {
                 let path = entry.path();
-                if ignored.contains(&key(&path.to_string_lossy())) {
+                if ignored.contains(&folder_key(&path.to_string_lossy())) {
                     continue;
                 }
                 pending.push(path);
             } else if let Ok(data) = entry.metadata() {
-                let size = if data.file_attributes() & NOT_ON_DISK == 0 {
-                    data.len()
-                } else {
-                    0
-                };
+                let (size, modified) = size_on_disk(&data);
                 progress.files += 1;
                 progress.bytes += size;
-                if size >= min_size {
-                    files.push(FileInfo {
-                        path: entry.path(),
-                        size,
-                        modified: data.last_write_time(),
-                    });
-                }
+                on_file(&entry, size, modified);
             } else {
                 progress.skipped += 1;
             }
@@ -106,15 +142,7 @@ pub fn scan(
             }
         }
     }
-
-    files.sort_by_key(|f| std::cmp::Reverse(f.size));
-    Ok(Report {
-        large: files.iter().map(|f| f.size).sum(),
-        files,
-        progress,
-        elapsed: started.elapsed(),
-        cancelled,
-    })
+    Ok((progress, cancelled))
 }
 
 pub struct Drive {

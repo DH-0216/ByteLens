@@ -88,22 +88,45 @@ pub struct Fills {
     pub sidebar: Color32,
     pub page: Color32,
     pub card: Color32,
+    /// Menus, tooltips and windows. Never see-through: they cover text.
+    pub popup: Color32,
 }
 
 pub fn fills(dark: bool, backdrop: Backdrop) -> Fills {
     let p = palette(dark);
     // Enough color to keep text readable over any wallpaper, which a test checks.
     let (sidebar, page, card) = match (backdrop, dark) {
-        (Backdrop::Solid, _) => (1.0, 1.0, 1.0),
-        (Backdrop::Mica, _) => (0.2, 0.45, 0.65),
-        (Backdrop::Acrylic, true) => (0.5, 0.65, 0.7),
-        (Backdrop::Acrylic, false) => (0.3, 0.7, 0.6),
+        (Backdrop::Solid, _) => (1.0, 1.0, p.container_low),
+        // On glass a card has no color of its own, so it takes the one behind it.
+        (Backdrop::Mica, true) => (0.2, 0.45, Color32::from_white_alpha(13)),
+        (Backdrop::Mica, false) => (0.2, 0.45, Color32::from_white_alpha(166)),
+        (Backdrop::Acrylic, true) => (0.5, 0.65, Color32::from_black_alpha(90)),
+        (Backdrop::Acrylic, false) => (0.3, 0.7, Color32::from_white_alpha(153)),
     };
     Fills {
         sidebar: p.container_lowest.gamma_multiply(sidebar),
         page: p.container_lowest.gamma_multiply(page),
-        card: p.container_low.gamma_multiply(card),
+        card,
+        popup: match (backdrop, dark) {
+            (Backdrop::Solid, _) => p.container,
+            (_, true) => Color32::from_gray(0x24),
+            (_, false) => Color32::from_gray(0xFA),
+        },
     }
+}
+
+/// A little lighter than what it is drawn on, or darker in light mode. See-through, to match on
+/// glass too.
+pub fn raised(p: &Palette) -> Color32 {
+    p.on_surface_variant.gamma_multiply(0.1)
+}
+
+/// The row under the mouse in a menu.
+pub fn menu_rows(ui: &mut egui::Ui) {
+    let fill = raised(palette(ui.visuals().dark_mode));
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.hovered.weak_bg_fill = fill;
+    widgets.active.weak_bg_fill = fill;
 }
 
 pub fn set_backdrop(ctx: &egui::Context, backdrop: Backdrop) {
@@ -112,6 +135,7 @@ pub fn set_backdrop(ctx: &egui::Context, backdrop: Backdrop) {
         ctx.style_mut_of(theme, |style| {
             style.visuals.panel_fill = fills.page;
             style.visuals.faint_bg_color = fills.card;
+            style.visuals.window_fill = fills.popup;
             // On glass the fade at the edge of a scroll area shows as a darker strip.
             style.spacing.scroll.fade.strength = match backdrop {
                 Backdrop::Solid => egui::style::ScrollStyle::default().fade.strength,
@@ -193,7 +217,6 @@ pub fn apply(ctx: &egui::Context) {
         let p = palette(theme == Theme::Dark);
         ctx.style_mut_of(theme, |style| {
             let v = &mut style.visuals;
-            v.window_fill = p.container;
             v.extreme_bg_color = p.container_lowest;
             v.hyperlink_color = p.primary;
             v.warn_fg_color = p.tertiary;
@@ -286,6 +309,10 @@ mod tests {
             on(glass.blend(fills.sidebar), &[]);
             on(page, &[p.error]);
             on(card, &[p.error, p.full, p.tertiary, p.secondary, p.primary]);
+            on(
+                fills.popup.blend(raised(p)),
+                &[p.error, p.secondary, p.primary],
+            );
         }
     }
 

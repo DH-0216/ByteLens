@@ -103,51 +103,45 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
         fill(50.0, y, width, 10.0, color);
     }
 
-    // The header with the search box, and the heading below it.
-    fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
-    let search = at(964.0, 16.0, 260.0, 32.0);
-    painter.rect(search, 1.5, p.container_lowest, line, StrokeKind::Inside);
-    fill(244.0, 92.0, 98.0, 13.0, p.on_surface);
-    fill(244.0, 121.0, 355.0, 8.0, p.on_surface);
-
-    // Two drives, one almost full.
-    for (x, used, color) in [(244.0, 0.97, p.full), (758.0, 0.55, p.roomy)] {
-        painter.rect_filled(at(x, 150.0, 498.0, 372.0), 2, fills.card);
-        fill(x + 16.0, 166.0, 40.0, 40.0, p.container_high);
-        fill(x + 68.0, 170.0, 28.0, 13.0, p.on_surface);
-        fill(x + 68.0, 192.0, 200.0, 8.0, p.on_surface_variant);
-
-        let center = at(x + 129.0, 302.0, 0.0, 0.0).min;
-        let width = 10.0 * SCALE;
-        painter.add(arc(center, 65.0 * SCALE, width, 1.0, p.container_high));
-        painter.add(arc(center, 65.0 * SCALE, width, used, color));
-        fill(x + 92.0, 290.0, 74.0, 14.0, p.on_surface);
-        fill(x + 88.0, 382.0, 82.0, 8.0, p.on_surface_variant);
-
-        for row in 0..5 {
-            let y = 236.0 + row as f32 * 43.0;
-            fill(x + 263.0, y, 80.0, 7.0, p.on_surface_variant);
-            fill(x + 263.0, y + 16.0, 50.0, 10.0, p.on_surface);
-            if row < 4 {
-                fill(x + 378.0, y, 74.0, 7.0, p.on_surface_variant);
-                fill(x + 378.0, y + 16.0, 44.0, 10.0, p.on_surface);
-            }
-        }
-        for (x, fill_color, text) in [
-            (x + 16.0, p.container_high, p.on_surface),
-            (x + 256.0, p.primary, p.background),
-        ] {
-            fill(x, 468.0, 227.0, 38.0, fill_color);
-            fill(x + 80.0, 482.0, 67.0, 10.0, text);
-        }
+    // The folders to find large files in.
+    for tile in 0..5 {
+        let x = 244.0 + tile as f32 * 204.0;
+        painter.rect_filled(at(x, 88.0, 196.0, 124.0), 2, fills.card);
+        fill(x + 87.0, 112.0, 22.0, 22.0, p.on_surface_variant);
+        fill(x + 68.0, 153.0, 60.0, 8.0, p.on_surface_variant);
+        fill(x + 61.0, 174.0, 74.0, 13.0, p.on_surface);
     }
 
-    // The custom scan.
-    painter.rect_filled(at(244.0, 538.0, 1012.0, 72.0), 2, fills.card);
-    fill(260.0, 554.0, 40.0, 40.0, p.container_high);
-    fill(312.0, 560.0, 100.0, 11.0, p.on_surface);
-    fill(312.0, 582.0, 230.0, 8.0, p.on_surface_variant);
-    fill(1180.0, 555.0, 60.0, 38.0, p.container_high);
+    // The header, and the heading of the drives.
+    fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
+    fill(244.0, 236.0, 98.0, 13.0, p.on_surface);
+    fill(244.0, 265.0, 372.0, 8.0, p.on_surface);
+
+    // Two drives, one almost full.
+    for (x, used, color) in [(244.0, 0.97, p.full), (676.0, 0.55, p.roomy)] {
+        painter.rect_filled(at(x, 294.0, 420.0, 229.0), 2, fills.card);
+        fill(x + 14.0, 308.0, 32.0, 32.0, p.container_high);
+        fill(x + 54.0, 312.0, 22.0, 11.0, p.on_surface);
+        fill(x + 54.0, 330.0, 200.0, 8.0, p.on_surface_variant);
+        fill(x + 392.0, 316.0, 4.0, 14.0, p.on_surface_variant);
+
+        let center = at(x + 88.0, 401.0, 0.0, 0.0).min;
+        let width = 8.0 * SCALE;
+        painter.add(arc(center, 44.0 * SCALE, width, 1.0, p.container_high));
+        painter.add(arc(center, 44.0 * SCALE, width, used, color));
+        fill(x + 60.0, 393.0, 56.0, 12.0, p.on_surface);
+        fill(x + 48.0, 457.0, 80.0, 8.0, p.on_surface_variant);
+
+        for row in 0..5 {
+            let y = 357.0 + row as f32 * 32.0;
+            fill(x + 190.0, y, 74.0, 6.0, p.on_surface_variant);
+            fill(x + 190.0, y + 13.0, 48.0, 8.0, p.on_surface);
+            if row < 4 {
+                fill(x + 311.0, y, 66.0, 6.0, p.on_surface_variant);
+                fill(x + 311.0, y + 13.0, 42.0, 8.0, p.on_surface);
+            }
+        }
+    }
     painter.rect_stroke(window, 2, line, StrokeKind::Outside);
 
     let border = if selected || response.has_focus() {

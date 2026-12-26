@@ -18,11 +18,11 @@ A Windows desktop app that shows where your disk space and network data go.
 
 [Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
 
-<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: a card for each drive with its free space, health, temperature and speed test results" width="900">
+<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: the size of each personal folder, and a card for each drive with its free space, health and temperature" width="900">
 
 </div>
 
-ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Windows startup entry if you turn that on, and a temporary 1 GB file while you run a disk speed test.
+ByteLens never deletes, moves or changes the files it scans. It writes only its own settings, the installer of an update you download, a Task Scheduler task if you turn on Start with Windows, and a temporary 1 GB file while you run a disk speed test.
 
 ## Download
 
@@ -34,7 +34,7 @@ The screenshots use sample data.
 
 | Large files | Network use by app |
 | --- | --- |
-| ![Disk scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
+| ![Custom scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
 | **30-day history** | **Settings** |
 | ![Network history: a bar for each of the last 30 days and totals for each app](assets/screenshots/history.png) | ![Settings page: dark or light mode, a preview of each theme, startup, tray and scan defaults](assets/screenshots/settings.png) |
 | **Acrylic theme, light mode** | **Mica theme, dark mode** |
@@ -45,12 +45,15 @@ The screenshots use sample data.
 **Disk**
 
 - See the used and free space of each drive, with a warning when less than 10% is free.
-- Scan a drive or folder and list the files at or above a minimum size.
+- See the size of your Downloads, Desktop, Documents, Videos and Pictures folders. Click one to list its 10 largest files.
+- Or switch to file types: the total size of the videos, pictures, documents and audio on a drive, wherever they are. Click one to list its 10 largest files.
+- Scan any drive or folder and list the files at or above a minimum size. From a list of largest files, open it with **Custom scan**.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.
 - Total data read and written, power cycles, unsafe shutdowns, spare blocks (NVMe) and data errors, where the disk and its USB adapter report them.
 - Read and write speed test, with the four default tests of CrystalDiskMark.
+- Drives, health, folder sizes and file types update by themselves while the page is open. On USB drives and memory cards, count the file types again with a click.
 
 **Network**
 
@@ -58,7 +61,7 @@ The screenshots use sample data.
 - Active connections, grouped by app.
 - Data used by each app, and in total since the PC or ByteLens started, or on this connection.
 - Network adapters and their totals.
-- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps.
+- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps. Today and the last 24 hours update about once a minute.
 
 **Settings**
 
@@ -78,7 +81,7 @@ ByteLens asks GitHub for the latest release each time it starts. If there is a n
 
 ## Administrator rights
 
-If **Start with Windows** is on, ByteLens gets them when you sign in, without asking. Otherwise it asks each time you open it. If you decline, it still runs, but it cannot:
+If **Start with Windows** is on, ByteLens gets them when you sign in, without asking. Otherwise it asks each time it starts, but not when it is already running, for example in the tray. If you decline, it still runs, but it cannot:
 
 - measure how much data each app is using right now;
 - scan folders that a standard account cannot read.

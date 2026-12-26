@@ -1,7 +1,7 @@
 //! The History tab: data used in a chosen period, with a bar per day and totals per app.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Sense, Ui, WidgetInfo, pos2, vec2};
 
@@ -60,28 +60,53 @@ pub struct History {
     started: Option<i64>,
     range: Range,
     pub done: bool,
-    /// When the records on screen were asked for; they do not update by themselves.
+    /// When today's records were last asked for.
     read_at: Option<Instant>,
+    /// When to read them again. None while reading, and after an error.
+    due: Option<Instant>,
     error: Option<String>,
     incomplete: bool,
     /// The app the bars show; all of them when None.
     app: Option<String>,
 }
 
+/// How long today's figures stay on screen before they are read again.
+const TODAY_EVERY: Duration = Duration::from_secs(60);
+
 impl History {
+    /// Reads all days again.
     pub fn load(&mut self, ctx: &egui::Context) {
         self.days.clear();
         self.last_24_hours = None;
         self.done = false;
-        self.read_at = Some(Instant::now());
         self.error = None;
         self.incomplete = false;
+        self.read(true, ctx);
+    }
+
+    /// Keeps today up to date while the page is open. The other days are over.
+    fn keep_fresh(&mut self, ctx: &egui::Context) {
+        let Some(due) = self.due else { return };
+        let wait = due.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+        } else if self.days.first().is_some_and(Day::is_today) {
+            self.read(false, ctx);
+        } else {
+            // Past midnight every day moves one place, and yesterday needs its last hours.
+            self.load(ctx);
+        }
+    }
+
+    fn read(&mut self, all: bool, ctx: &egui::Context) {
+        self.due = None;
+        self.read_at = Some(Instant::now());
         let started = *self.started.get_or_insert_with(history::now);
         let ctx = ctx.clone();
         self.worker = Some(Worker::spawn(
             move || ctx.request_repaint(),
             move |cancel, send| {
-                let result = history::load(started, cancel, &|part| send(Message::Part(part)));
+                let result = history::load(started, all, cancel, &|part| send(Message::Part(part)));
                 send(Message::Done(result.map_err(|e| e.to_string())));
             },
         ));
@@ -91,17 +116,30 @@ impl History {
         let Some(worker) = &self.worker else { return };
         for message in worker.messages.try_iter() {
             match message {
+                Message::Part(Part::Day(day)) if self.done => {
+                    // Read again. If midnight has just passed, the next round reads all days.
+                    if let Some(today) = self.days.first_mut()
+                        && (today.month, today.day) == (day.month, day.day)
+                    {
+                        *today = day;
+                    }
+                }
                 Message::Part(Part::Day(day)) => self.days.push(day),
                 Message::Part(Part::BeforeStart(day)) => {
                     self.before_start = Some(of_day(&day, None));
                 }
                 Message::Part(Part::Last24Hours(day)) => self.last_24_hours = Some(day),
                 Message::Done(result) => {
-                    self.done = true;
                     match result {
-                        Ok(incomplete) => self.incomplete = incomplete,
+                        Ok(incomplete) => {
+                            self.incomplete |= incomplete;
+                            self.due = Some(Instant::now() + TODAY_EVERY);
+                        }
+                        // What is on screen still holds if only a later reading fails.
+                        Err(_) if self.done => self.due = Some(Instant::now() + TODAY_EVERY),
                         Err(error) => self.error = Some(error),
                     }
+                    self.done = true;
                 }
             }
         }
@@ -149,6 +187,7 @@ fn of_day(day: &Day, app: Option<&str>) -> (u64, u64) {
 }
 
 pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
+    history.keep_fresh(ui.ctx());
     let range = history.range;
     let days = in_range(&history.days, &history.last_24_hours, range);
     let apps = totals(days);
@@ -347,6 +386,42 @@ mod tests {
         };
         history.load(&egui::Context::default());
         assert_eq!(history.started, Some(5));
+    }
+
+    #[test]
+    fn a_later_reading_replaces_today_only() {
+        let day = |day, bytes| Day {
+            month: 7,
+            day,
+            apps: HashMap::from([("a.exe".to_owned(), (bytes, 0))]),
+        };
+        let mut history = History {
+            days: vec![day(2, 5), day(1, 9)],
+            done: true,
+            ..History::default()
+        };
+        let mut receive = |messages: Vec<Message>| {
+            history.worker = Some(Worker::spawn(
+                || {},
+                move |_, send| messages.into_iter().for_each(send),
+            ));
+            let started = Instant::now();
+            history.due = None;
+            while history.due.is_none() {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                history.poll();
+            }
+            let used = history.days.iter().map(|d| of_day(d, None).0);
+            (used.collect::<Vec<_>>(), history.error.is_some())
+        };
+        let done = || Message::Done(Ok(false));
+        let read = receive(vec![Message::Part(Part::Day(day(2, 7))), done()]);
+        assert_eq!(read, (vec![7, 9], false));
+        // Midnight has passed: not today's place.
+        let read = receive(vec![Message::Part(Part::Day(day(3, 1))), done()]);
+        assert_eq!(read, (vec![7, 9], false));
+        let read = receive(vec![Message::Done(Err("busy".to_owned()))]);
+        assert_eq!(read, (vec![7, 9], false));
     }
 
     #[test]
