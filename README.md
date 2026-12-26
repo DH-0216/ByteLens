@@ -46,6 +46,7 @@ The screenshots use sample data.
 
 - See the used and free space of each drive, with a warning when less than 10% is free.
 - See the size of your Downloads, Desktop, Documents, Videos and Pictures folders, and scan one with a click.
+- Or switch to file types: the total size of the videos, pictures, documents and audio on a drive, wherever they are. Click one to list its largest files.
 - Scan any drive or folder and list the files at or above a minimum size.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.

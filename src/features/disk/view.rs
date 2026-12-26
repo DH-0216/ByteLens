@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use super::health::{self, Health};
+use super::model;
 use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{Speeds, TESTS};
 use super::state::{DiskState, Sort, Status};
@@ -79,7 +80,13 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let mut action = None;
     ScrollArea::vertical().show(ui, |ui| {
-        folder_tiles(state, ui);
+        tiles_switch(state, ui);
+        ui.add_space(4.0);
+        if state.types_of.is_some() {
+            type_tiles(state, ui);
+        } else {
+            folder_tiles(state, ui);
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -126,29 +133,113 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     }
 }
 
+/// Chooses what the tiles show: the user's own folders, or the file types on a drive.
+fn tiles_switch(state: &mut DiskState, ui: &mut Ui) {
+    let mut count = None;
+    ui.horizontal(|ui| {
+        theme::quiet_selection(ui);
+        ui.selectable_value(&mut state.types_of, None, "Folders");
+        let first = state.drives.first().map(|d| d.root.clone());
+        if ui
+            .selectable_label(state.types_of.is_some(), "File types")
+            .clicked()
+            && state.types_of.is_none()
+        {
+            state.types_of = first;
+        }
+        if state.types_of.is_none() {
+            return;
+        }
+        ui.separator();
+        for drive in &state.drives {
+            let root = Some(drive.root.clone());
+            ui.selectable_value(&mut state.types_of, root, &drive.root);
+        }
+        let Some(root) = &state.types_of else { return };
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let reader = state.types_reader.as_ref().filter(|r| r.0 == *root);
+            if let Some((_, _, progress)) = reader {
+                let used = state.drive_used(root.as_ref()).unwrap_or(0).max(1);
+                let percent = (100.0 * progress.bytes as f64 / used as f64).min(99.0);
+                ui.label(format!("Counting files, {percent:.0}%"));
+                ui.add(egui::Spinner::new().size(16.0));
+            } else if let Some((at, _)) = state.types.get(root) {
+                let idle = state.testing.is_none();
+                if ui.add_enabled(idle, Button::new("Count again")).clicked() {
+                    count = Some(root.clone());
+                }
+                ui.label(match at.elapsed().as_secs() / 60 {
+                    0 => "Counted just now".to_owned(),
+                    minutes => format!("Counted {minutes} min ago"),
+                });
+            }
+        });
+    });
+    if let Some(root) = count {
+        state.read_types(root, ui.ctx());
+    }
+}
+
 /// The folders to find large files in: click one to scan it.
 fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
-    let mut start = false;
+    let folders = state.folders.iter().enumerate();
+    let folders = folders.map(|(i, (name, icon, path))| {
+        (
+            *name,
+            *icon,
+            state.folder_sizes.get(&i).copied(),
+            path.clone(),
+        )
+    });
+    if let Some(i) = tiles(ui, folders.collect()) {
+        state.target = state.folders[i].2.clone();
+        state.start(ui.ctx());
+    }
+}
+
+/// Name and icon of each of `scanner::TYPES`.
+const TYPE_TILES: [(&str, Icon); scanner::TYPES.len()] = [
+    ("Videos", Icon::Film),
+    ("Pictures", Icon::Image),
+    ("Documents", Icon::FileText),
+    ("Audio", Icon::Music),
+];
+
+/// All files of a type on the chosen drive: click one to list the largest.
+fn type_tiles(state: &mut DiskState, ui: &mut Ui) {
+    let Some(root) = &state.types_of else { return };
+    let types = state.types.get(root).map(|(_, types)| types.as_ref());
+    let items = TYPE_TILES.iter().enumerate().map(|(i, (name, icon))| {
+        let size = types.map(|types| types.map(|t| t[i].progress.bytes));
+        let hint = format!("Largest {} on {root}", name.to_lowercase());
+        (*name, *icon, size, hint)
+    });
+    if let Some(i) = tiles(ui, items.collect()) {
+        state.show_type(i);
+    }
+}
+
+/// Name, icon, size and hint. The size is None while it is read, and Some(None) if it cannot be.
+type Tile = (&'static str, Icon, Option<Option<u64>>, String);
+
+/// A row of tiles. Returns the place of the one that was clicked.
+fn tiles(ui: &mut Ui, items: Vec<Tile>) -> Option<usize> {
+    let mut clicked = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.columns(state.folders.len().max(1), |columns| {
-            for (i, (ui, (name, icon, path))) in columns.iter_mut().zip(&state.folders).enumerate()
-            {
-                let size = state.folder_sizes.get(&i);
+        ui.columns(items.len().max(1), |columns| {
+            for (i, (ui, (name, icon, size, hint))) in columns.iter_mut().zip(items).enumerate() {
                 let size = size.map(|s| s.map_or("\u{2014}".to_owned(), format_bytes));
-                if folder_tile(ui, name, size.as_deref(), *icon)
-                    .on_hover_text(path)
+                if folder_tile(ui, name, size.as_deref(), icon)
+                    .on_hover_text(hint)
                     .clicked()
                 {
-                    state.target = path.clone();
-                    start = true;
+                    clicked = Some(i);
                 }
             }
         });
     });
-    if start {
-        state.start(ui.ctx());
-    }
+    clicked
 }
 
 /// A large button: the icon, the name, and `detail` in large text, None while it is read.
@@ -647,20 +738,22 @@ fn results(state: &mut DiskState, ui: &mut Ui) {
     let Status::Done(report) = &state.status else {
         return;
     };
-    cards(state, report, ui);
-    ui.add_space(8.0);
-
-    let outcome = if report.cancelled {
-        "Scan cancelled, results are partial"
+    if let Some(i) = state.scanned_type {
+        let title = format!("{} on {}", TYPE_TILES[i].0, state.scanned.display());
+        ui.label(RichText::new(title).size(18.0).variation("wght", 600.0));
+        let (all, listed) = (report.progress.files, report.files.len() as u64);
+        let mut line = format!(
+            "{} in {} files.",
+            format_bytes(report.progress.bytes),
+            format_count(all)
+        );
+        if listed < all {
+            line += &format!(" The {} largest are listed.", format_count(listed));
+        }
+        ui.label(line);
     } else {
-        "Scan complete"
-    };
-    let line = format!(
-        "{outcome}: {} files checked in {}",
-        format_count(report.progress.files),
-        state.scanned.display()
-    );
-    ui.add(egui::Label::new(RichText::new(line).monospace().small()).truncate());
+        scan_summary(state, report, ui);
+    }
     if !state.settings.borrow().ignored.is_empty() {
         ui.small("Folders listed in Settings are left out of scans.");
     }
@@ -677,6 +770,22 @@ fn results(state: &mut DiskState, ui: &mut Ui) {
         state.sort = sort;
         state.refresh_rows();
     }
+}
+
+fn scan_summary(state: &DiskState, report: &Report, ui: &mut Ui) {
+    cards(state, report, ui);
+    ui.add_space(8.0);
+    let outcome = if report.cancelled {
+        "Scan cancelled, results are partial"
+    } else {
+        "Scan complete"
+    };
+    let line = format!(
+        "{outcome}: {} files checked in {}",
+        format_count(report.progress.files),
+        state.scanned.display()
+    );
+    ui.add(egui::Label::new(RichText::new(line).monospace().small()).truncate());
 }
 
 fn cards(state: &DiskState, report: &Report, ui: &mut Ui) {
@@ -784,7 +893,11 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
         ui.separator();
 
         if state.rows.is_empty() {
-            ui.label("No files match. Lower the minimum size or clear the filter.");
+            ui.label(match state.scanned_type {
+                Some(_) if report.files.is_empty() => "No files of this type.",
+                Some(_) => "None of the files listed match the filter.",
+                None => "No files match. Lower the minimum size or clear the filter.",
+            });
             return;
         }
         ScrollArea::vertical().auto_shrink(false).show_rows(
@@ -822,7 +935,7 @@ fn table(state: &DiskState, report: &Report, sort_by: &mut Option<Sort>, ui: &mu
                                 ui.label(RichText::new(date).monospace().small());
                             });
                             cell(ui, KIND, ROW, |ui| {
-                                ui.small(file.kind());
+                                ui.small(model::kind(&file.path));
                             });
                             cell(ui, OPEN, ROW, |ui| {
                                 if ui
