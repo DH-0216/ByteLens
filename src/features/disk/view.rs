@@ -226,23 +226,22 @@ fn tiles_switch(state: &mut DiskState, ui: &mut Ui) {
             ui.selectable_value(&mut state.types_of, root, &drive.root);
         }
         let Some(root) = &state.types_of else { return };
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let Some(types) = state.types.get(root) else {
-                return;
-            };
-            if types.counting {
-                let used = state.drive_used(root.as_ref()).unwrap_or(0).max(1);
-                let percent = (100.0 * types.progress.bytes as f64 / used as f64).min(99.0);
-                ui.label(format!("Counting files, {percent:.0}%"));
-                ui.add(egui::Spinner::new().size(16.0));
-            } else if !types.live {
-                ui.add_enabled_ui(state.testing.is_none(), |ui| {
-                    if icon::button(ui, Icon::RefreshCw, 16.0, 32.0, "Count again").clicked() {
-                        count = Some(root.clone());
-                    }
-                });
-            }
-        });
+        let Some(types) = state.types.get(root) else {
+            return;
+        };
+        if types.counting {
+            let used = state.drive_used(root.as_ref()).unwrap_or(0).max(1);
+            let percent = (100.0 * types.progress.bytes as f64 / used as f64).min(99.0);
+            ui.add_space(8.0);
+            ui.add(egui::Spinner::new().size(16.0));
+            ui.label(format!("Counting files, {percent:.0}%"));
+        } else if !types.live {
+            ui.add_enabled_ui(state.testing.is_none(), |ui| {
+                if icon::button(ui, Icon::RefreshCw, 16.0, 32.0, "Count again").clicked() {
+                    count = Some(root.clone());
+                }
+            });
+        }
     });
     if let Some(root) = count {
         state.read_types(root, ui.ctx());
