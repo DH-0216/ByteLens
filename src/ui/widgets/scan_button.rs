@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::ui::theme;
 
 /// How far the glow reaches on both sides of the ring.
-pub const GLOW: f32 = 12.0;
+pub const GLOW: f32 = 8.0;
 
 /// Fills `rect`, which must be a square. The sweep goes around once under the mouse.
 pub fn scan_button(ui: &mut Ui, rect: Rect) -> Response {
@@ -30,7 +30,7 @@ pub fn scan_button(ui: &mut Ui, rect: Rect) -> Response {
     let glow = 0.3 + 0.25 * turn;
     painter.add(sweep(center, radius, turn, glow, p.primary));
 
-    let text = RichText::new("Scan").size(15.0).variation("wght", 600.0);
+    let text = RichText::new("Scan").size(12.0).variation("wght", 600.0);
     let text = WidgetText::from(text);
     let galley = text.into_galley(ui, Some(TextWrapMode::Extend), radius, TextStyle::Button);
     let corner = center - galley.size() / 2.0;

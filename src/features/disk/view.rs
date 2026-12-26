@@ -18,7 +18,7 @@ use crate::ui::widgets::banner::banner;
 use crate::ui::widgets::data_table::cell;
 use crate::ui::widgets::icon::{self, Icon};
 use crate::ui::widgets::ring::ring;
-use crate::ui::widgets::scan_button::scan_button;
+use crate::ui::widgets::scan_button::{GLOW, scan_button};
 use crate::ui::widgets::search::search;
 use crate::ui::widgets::size_bar::size_bar;
 use crate::ui::widgets::skeleton::skeleton;
@@ -34,8 +34,10 @@ const DRIVE_CARD: f32 = 460.0;
 const RING: f32 = 110.0;
 /// Space between the edge of a drive card and what is on it.
 const PADDING: f32 = 14.0;
-/// Size of the round Scan button with its glow.
-const SCAN: f32 = 88.0;
+/// Height of the title and the line under it.
+const TITLE: f32 = 44.0;
+/// Size of the round Scan button with its glow. The ring is as tall as the text beside it.
+const SCAN: f32 = TITLE + 2.0 * GLOW;
 /// Height of the top row of a drive card, and size of its icon.
 const DRIVE_ICON: f32 = 36.0;
 
@@ -98,14 +100,14 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
                 // A small window has room for the title only.
                 let wide = ui.available_width() > 860.0;
                 let text = if wide { 180.0 } else { 124.0 };
-                let left = egui::vec2(ui.available_width() - text - SCAN - 32.0, SCAN);
+                let left = egui::vec2(ui.available_width() - text - SCAN - 32.0, 88.0);
                 ui.allocate_ui_with_layout(left, Layout::top_down(Align::Min), |ui| {
                     ui.set_width(left.x);
                     let about = "See what takes up space. Click a card for its largest files.";
                     section(ui, "Your files", about);
                     tiles_switch(state, ui);
                 });
-                let right = egui::vec2(ui.available_width(), SCAN);
+                let right = egui::vec2(ui.available_width(), left.y);
                 ui.allocate_ui_with_layout(right, Layout::right_to_left(Align::Center), |ui| {
                     custom_scan(state, text, wide, ui);
                 });
@@ -158,14 +160,14 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
 /// Title and round button that open a custom scan, from right to left.
 fn custom_scan(state: &mut DiskState, width: f32, wide: bool, ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(SCAN), egui::Sense::hover());
-    // More space before the button: a wide window has some left at the edge of the page.
-    let rect = rect.translate(egui::vec2(if wide { 10.0 } else { 0.0 }, 0.0));
+    // Lines the ring up with the cards. A small window has no room for the glow beyond them.
+    let rect = rect.translate(egui::vec2(if wide { GLOW } else { 0.0 }, 0.0));
     if scan_button(ui, rect).clicked() {
         state.open_scan();
         // Draws the inputs at once.
         ui.ctx().request_discard("open scan");
     }
-    let size = egui::vec2(width, if wide { 44.0 } else { 22.0 });
+    let size = egui::vec2(width, if wide { TITLE } else { TITLE / 2.0 });
     ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
         heading(ui, "Custom scan");
         if wide {
