@@ -82,6 +82,8 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let mut action = None;
     ScrollArea::vertical().show(ui, |ui| {
+        folder_tiles(state, ui);
+        ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let title = RichText::new("Your drives").size(18.0);
@@ -115,7 +117,6 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
             });
             ui.add_space(4.0);
         }
-        scan_card(state, ui);
     });
     match action {
         Some((Action::Scan, root)) => {
@@ -129,10 +130,10 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
 }
 
 /// The folders to find large files in: click one to scan it.
-fn scan_card(state: &mut DiskState, ui: &mut Ui) {
+fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
     let mut start = false;
-    card(ui).stroke(Stroke::NONE).show(ui, |ui| {
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let mut opened = false;
         ui.columns(state.folders.len() + 1, |columns| {
