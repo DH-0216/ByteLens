@@ -32,7 +32,7 @@ pub fn arc(center: Pos2, radius: f32, width: f32, fraction: f32, color: Color32)
 }
 
 pub fn ring(ui: &mut Ui, size: f32, fraction: f32, color: Color32, value: &str, label: &str) {
-    const WIDTH: f32 = 10.0;
+    const WIDTH: f32 = 8.0;
 
     let p = theme::palette(ui.visuals().dark_mode);
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
