@@ -80,8 +80,6 @@ pub struct DiskState {
     pub show_drives: bool,
     /// Name, icon and path of the user's own folders.
     pub folders: Vec<(&'static str, Icon, String)>,
-    /// Show the field for any other folder.
-    pub other_folder: bool,
     /// By drive letter. None until first read.
     pub health: Option<HashMap<char, Health>>,
     health_reader: Option<Worker<HashMap<char, Health>>>,
@@ -144,7 +142,6 @@ impl DiskState {
             scanned_min: 0,
             settings,
             folders: folders(),
-            other_folder: false,
             health: None,
             health_reader: None,
             health_asked: None,

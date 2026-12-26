@@ -104,13 +104,12 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
     }
 
     // The folders to find large files in.
-    for tile in 0..6 {
-        let x = 244.0 + tile as f32 * 170.0;
-        painter.rect_filled(at(x, 88.0, 162.0, 124.0), 2, fills.card);
-        fill(x + 14.0, 102.0, 36.0, 36.0, p.primary.gamma_multiply(0.14));
-        fill(x + 23.0, 111.0, 18.0, 18.0, p.primary);
-        fill(x + 14.0, 156.0, 60.0, 8.0, p.on_surface_variant);
-        fill(x + 14.0, 177.0, 74.0, 13.0, p.on_surface);
+    for tile in 0..5 {
+        let x = 244.0 + tile as f32 * 204.0;
+        painter.rect_filled(at(x, 88.0, 196.0, 124.0), 2, fills.card);
+        fill(x + 87.0, 112.0, 22.0, 22.0, p.on_surface_variant);
+        fill(x + 68.0, 153.0, 60.0, 8.0, p.on_surface_variant);
+        fill(x + 61.0, 174.0, 74.0, 13.0, p.on_surface);
     }
 
     // The header, and the heading of the drives.

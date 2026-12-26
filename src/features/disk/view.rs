@@ -25,9 +25,6 @@ use crate::ui::widgets::unit_picker::{size_input, unit_picker};
 /// Files this large are highlighted in amber.
 const HUGE: u64 = 10 << 30;
 
-/// Height of the button and field on the scan card.
-const BUTTON: f32 = 32.0;
-
 /// Width of a drive card. A little less in the smallest window, so two still fit.
 const DRIVE_CARD: f32 = 420.0;
 /// Size of the ring on a drive card.
@@ -131,17 +128,15 @@ fn drives(state: &mut DiskState, ui: &mut Ui) {
 
 /// The folders to find large files in: click one to scan it.
 fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
-    let p = theme::palette(ui.visuals().dark_mode);
     let mut start = false;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let mut opened = false;
-        ui.columns(state.folders.len() + 1, |columns| {
+        ui.columns(state.folders.len().max(1), |columns| {
             for (i, (ui, (name, icon, path))) in columns.iter_mut().zip(&state.folders).enumerate()
             {
                 let size = state.folder_sizes.get(&i);
                 let size = size.map(|s| s.map_or("\u{2014}".to_owned(), format_bytes));
-                if folder_tile(ui, name, size.as_deref(), *icon, None)
+                if folder_tile(ui, name, size.as_deref(), *icon)
                     .on_hover_text(path)
                     .clicked()
                 {
@@ -149,52 +144,15 @@ fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
                     start = true;
                 }
             }
-            let ui = &mut columns[state.folders.len()];
-            let icon = Icon::FolderSearch;
-            let open = Some(state.other_folder);
-            if folder_tile(ui, "Other folder", Some("Choose"), icon, open).clicked() {
-                state.other_folder = !state.other_folder;
-                opened = state.other_folder;
-            }
         });
-
-        if state.other_folder {
-            ui.add_space(4.0);
-            ui.spacing_mut().interact_size.y = BUTTON;
-            ui.horizontal(|ui| {
-                let size = egui::vec2(ui.available_width() - 140.0, BUTTON);
-                let edit = TextEdit::singleline(&mut state.target)
-                    .hint_text("Path of the folder")
-                    .font(egui::TextStyle::Monospace)
-                    .margin(8);
-                let field = ui.add_sized(size, edit);
-                if opened {
-                    field.request_focus();
-                }
-                start |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let text = RichText::new("Scan folder").variation("wght", 600.0);
-                let button = Button::new(text.color(p.background)).fill(p.primary);
-                let size = egui::vec2(ui.available_width(), BUTTON);
-                let ready = !state.target.trim().is_empty();
-                let button = ui.add_enabled_ui(ready, |ui| ui.add_sized(size, button));
-                start |= button.inner.clicked();
-            });
-        }
     });
     if start {
         state.start(ui.ctx());
     }
 }
 
-/// A large button: the icon, then the name with `detail` in large text below it, None while it is
-/// read. `open` is for a tile that opens something below it, not a scan.
-fn folder_tile(
-    ui: &mut Ui,
-    name: &str,
-    detail: Option<&str>,
-    icon: Icon,
-    open: Option<bool>,
-) -> egui::Response {
+/// A large button: the icon, the name, and `detail` in large text, None while it is read.
+fn folder_tile(ui: &mut Ui, name: &str, detail: Option<&str>, icon: Icon) -> egui::Response {
     let p = theme::palette(ui.visuals().dark_mode);
     let size = egui::vec2(ui.available_width(), 124.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -203,44 +161,35 @@ fn folder_tile(
         WidgetInfo::labeled(egui::Role::Button, true, label)
     });
     // At rest it looks like the drive cards.
-    let (fill, stroke) = if open == Some(true) {
-        (p.container_high, Stroke::new(1.0, p.primary))
-    } else if response.hovered() || response.has_focus() {
-        let visuals = ui.style().interact(&response);
-        (visuals.weak_bg_fill, visuals.bg_stroke)
+    let card = ui.visuals().faint_bg_color;
+    let (fill, stroke) = if response.hovered() || response.has_focus() {
+        let stroke = ui.style().interact(&response).bg_stroke;
+        (card.blend(theme::raised(p)), stroke)
     } else {
-        (ui.visuals().faint_bg_color, Stroke::NONE)
+        (card, Stroke::NONE)
     };
     let painter = ui.painter();
     painter.rect(rect, 12, fill, stroke, egui::StrokeKind::Inside);
 
-    let inner = rect.shrink(14.0);
-    let square = egui::Rect::from_min_size(inner.min, egui::Vec2::splat(36.0));
-    painter.rect_filled(square, 10, p.primary.gamma_multiply(0.14));
-    icon::paint(painter, square.center(), 20.0, icon, p.primary);
-    let arrow = match open {
-        None => Icon::ChevronRight,
-        Some(false) => Icon::ChevronDown,
-        Some(true) => Icon::ChevronUp,
-    };
-    let corner = egui::pos2(inner.right() - 8.0, square.center().y);
-    icon::paint(painter, corner, 16.0, arrow, p.on_surface_variant);
-
+    let at = |y: f32| egui::pos2(rect.center().x, rect.top() + y);
+    icon::paint(painter, at(35.0), 28.0, icon, p.on_surface_variant);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    painter.text(
+        at(69.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font,
+        p.on_surface_variant,
+    );
     let large = |text: &str| RichText::new(text).size(18.0).variation("wght", 600.0);
-    let paint = |text: RichText, y: f32, color: Color32| {
-        let text = egui::WidgetText::from(text);
-        let extend = Some(egui::TextWrapMode::Extend);
-        let galley = text.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body);
-        painter.galley(egui::pos2(inner.left(), y), galley, color);
-    };
-    let name = RichText::new(name).small();
-    paint(name, inner.top() + 50.0, p.on_surface_variant);
-    let y = inner.top() + 70.0;
+    let place = egui::Rect::from_center_size(at(92.0), egui::vec2(rect.width(), 22.0));
+    let middle = Layout::top_down(Align::Center);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(middle));
     if let Some(detail) = detail {
-        paint(large(detail), y, p.on_surface);
+        // Not selectable, or the text would take the click.
+        let text = large(detail).color(p.on_surface);
+        ui.add(egui::Label::new(text).selectable(false).extend());
     } else {
-        let place = inner.with_min_y(y);
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
         skeleton(&mut ui, large("88.8 GB"));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -249,7 +198,7 @@ fn folder_tile(
 fn icon_tile(ui: &mut Ui, icon: Icon) {
     let p = theme::palette(ui.visuals().dark_mode);
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 8, p.container_high);
+    ui.painter().rect_filled(rect, 8, theme::raised(p));
     icon::paint(ui.painter(), rect.center(), 16.0, icon, p.on_surface);
 }
 
@@ -321,6 +270,7 @@ fn drive_menu(ui: &mut Ui, root: &str, items: &[MenuItem]) -> Option<Action> {
         .align_alternatives(&[egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END])
         .gap(4.0);
     let clicked = menu.show(|ui| {
+        theme::menu_rows(ui);
         ui.set_min_width(110.0);
         ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -628,6 +578,7 @@ fn toolbar(state: &mut DiskState, ui: &mut Ui) {
                 let response = ui.add(edit).labelled_by(label.id);
                 start |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let menu = ui.menu_button("Drives", |ui| {
+                    theme::menu_rows(ui);
                     for drive in &state.drives {
                         let text = format!("{}  {} used", drive.root, format_bytes(drive.used));
                         if ui.button(text).clicked() {
