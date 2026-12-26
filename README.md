@@ -18,7 +18,7 @@ A Windows desktop app that shows where your disk space and network data go.
 
 [Preview](#preview) · [Features](#features) · [Updates](#updates) · [Administrator rights](#administrator-rights) · [Build](#build) · [Release notes](https://github.com/DH-0216/ByteLens/releases)
 
-<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: a card for each drive with its free space, health, temperature and speed test results, and the size of each personal folder" width="900">
+<img src="assets/screenshots/drives.png" alt="Disk page in the Acrylic theme: the size of each personal folder, and a card for each drive with its free space, health and temperature" width="900">
 
 </div>
 
@@ -34,7 +34,7 @@ The screenshots use sample data.
 
 | Large files | Network use by app |
 | --- | --- |
-| ![Disk scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
+| ![Custom scan results: the largest files with their path, size, date and type](assets/screenshots/files.png) | ![Network page: live speeds, a 60 second chart and data used by each app](assets/screenshots/network.png) |
 | **30-day history** | **Settings** |
 | ![Network history: a bar for each of the last 30 days and totals for each app](assets/screenshots/history.png) | ![Settings page: dark or light mode, a preview of each theme, startup, tray and scan defaults](assets/screenshots/settings.png) |
 | **Acrylic theme, light mode** | **Mica theme, dark mode** |
