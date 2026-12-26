@@ -5,6 +5,7 @@ mod model;
 mod scanner;
 mod speed;
 mod state;
+mod types;
 mod view;
 mod watch;
 

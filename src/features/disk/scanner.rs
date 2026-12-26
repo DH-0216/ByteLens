@@ -1,7 +1,7 @@
 //! Scanning logic (no UI code). Only reads directory listings; never opens or changes files.
 
 use std::collections::HashSet;
-use std::fs::DirEntry;
+use std::fs::{DirEntry, Metadata};
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
 
-use super::model::{FileInfo, kind};
+use super::model::FileInfo;
 
 #[derive(Default, Clone)]
 pub struct Progress {
@@ -34,10 +34,17 @@ pub struct Report {
 /// Online-only cloud files (offline, or downloaded on open) take almost no disk space.
 const NOT_ON_DISK: u32 = 0x1000 | 0x40_0000;
 
-/// The file types that are added up, as `model::kind` names them.
-pub const TYPES: [&str; 4] = ["Video", "Image", "Document", "Audio"];
-/// How many files of each type are listed.
-pub const LISTED: usize = 1000;
+/// Windows paths ignore case, and a trailing slash means nothing.
+pub fn folder_key(path: &str) -> String {
+    path.trim_end_matches('\\').to_lowercase()
+}
+
+/// The space a file takes, and when it was changed.
+pub fn size_on_disk(data: &Metadata) -> (u64, u64) {
+    let online_only = data.file_attributes() & NOT_ON_DISK != 0;
+    let size = if online_only { 0 } else { data.len() };
+    (size, data.last_write_time())
+}
 
 /// Lists the files of at least `min_size`. Fails only if `root` itself cannot be listed.
 pub fn scan(
@@ -74,71 +81,17 @@ pub fn scan(
     })
 }
 
-/// Adds up each of `TYPES`, in that order. `progress` counts all files of the type, `files` has
-/// only the largest. Fails only if `root` itself cannot be listed.
-pub fn scan_types(
-    root: &Path,
-    ignored: &[String],
-    cancel: &AtomicBool,
-    on_progress: &dyn Fn(&Progress),
-) -> io::Result<Vec<Report>> {
-    let started = Instant::now();
-    let mut types = TYPES.map(|_| (Progress::default(), Vec::new()));
-    let largest = |files: &mut Vec<FileInfo>| {
-        files.sort_by_key(|f| std::cmp::Reverse(f.size));
-        files.truncate(LISTED);
-    };
-    let (all, cancelled) = walk(
-        root,
-        ignored,
-        cancel,
-        on_progress,
-        &mut |entry, size, modified| {
-            let kind = kind(Path::new(&entry.file_name()));
-            let Some(i) = TYPES.iter().position(|t| *t == kind) else {
-                return;
-            };
-            let (progress, files) = &mut types[i];
-            progress.files += 1;
-            progress.bytes += size;
-            files.push(FileInfo {
-                path: entry.path(),
-                size,
-                modified,
-            });
-            // Now and then, so a drive full of pictures does not fill the memory.
-            if files.len() >= 4 * LISTED {
-                largest(files);
-            }
-        },
-    )?;
-    let reports = types.into_iter().map(|(mut progress, mut files)| {
-        largest(&mut files);
-        progress.skipped = all.skipped;
-        Report {
-            large: files.iter().map(|f| f.size).sum(),
-            files,
-            progress,
-            elapsed: started.elapsed(),
-            cancelled,
-        }
-    });
-    Ok(reports.collect())
-}
-
 /// Calls `on_file` with each file, its size on disk and when it was changed. Returns the totals,
 /// and whether it was cancelled.
 // shortcut: one thread; split top-level folders across threads if whole-drive scans feel slow.
-fn walk(
+pub fn walk(
     root: &Path,
     ignored: &[String],
     cancel: &AtomicBool,
     on_progress: &dyn Fn(&Progress),
     on_file: &mut dyn FnMut(&DirEntry, u64, u64),
 ) -> io::Result<(Progress, bool)> {
-    // Windows paths ignore case, and a trailing slash means nothing.
-    let key = |path: &str| path.trim_end_matches('\\').to_lowercase();
-    let ignored: HashSet<String> = ignored.iter().map(|folder| key(folder)).collect();
+    let ignored: HashSet<String> = ignored.iter().map(|f| folder_key(f)).collect();
     let mut last_report = Instant::now();
     let mut progress = Progress::default();
     std::fs::read_dir(root)?;
@@ -171,19 +124,15 @@ fn walk(
             }
             if kind.is_dir() {
                 let path = entry.path();
-                if ignored.contains(&key(&path.to_string_lossy())) {
+                if ignored.contains(&folder_key(&path.to_string_lossy())) {
                     continue;
                 }
                 pending.push(path);
             } else if let Ok(data) = entry.metadata() {
-                let size = if data.file_attributes() & NOT_ON_DISK == 0 {
-                    data.len()
-                } else {
-                    0
-                };
+                let (size, modified) = size_on_disk(&data);
                 progress.files += 1;
                 progress.bytes += size;
-                on_file(&entry, size, data.last_write_time());
+                on_file(&entry, size, modified);
             } else {
                 progress.skipped += 1;
             }
@@ -250,30 +199,6 @@ mod tests {
         let report = scan(&root, 100, &[], &AtomicBool::new(false), &|_| {}).unwrap();
         assert_eq!((report.progress.files, report.progress.bytes), (1, 0));
         assert!(report.files.is_empty());
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn types_are_added_up_and_only_the_largest_listed() {
-        let root = std::env::temp_dir().join(format!("bytelens-types-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("sub")).unwrap();
-        // Enough to shorten the list on the way too.
-        let count = 4 * LISTED + 1;
-        for i in 0..count {
-            std::fs::write(root.join(format!("{i}.png")), [0; 1]).unwrap();
-        }
-        std::fs::write(root.join("sub/big.JPG"), [0; 90]).unwrap();
-        std::fs::write(root.join("sub/film.mkv"), [0; 70]).unwrap();
-        std::fs::write(root.join("code.rs"), [0; 50]).unwrap();
-
-        let types = scan_types(&root, &[], &AtomicBool::new(false), &|_| {}).unwrap();
-        let totals: Vec<_> = types
-            .iter()
-            .map(|t| (t.progress.files, t.progress.bytes))
-            .collect();
-        let images = count as u64 + 1;
-        assert_eq!(totals, [(1, 70), (images, images + 89), (0, 0), (0, 0)]);
-        assert_eq!((types[1].files.len(), types[1].files[0].size), (LISTED, 90));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -45,15 +45,15 @@ The screenshots use sample data.
 **Disk**
 
 - See the used and free space of each drive, with a warning when less than 10% is free.
-- See the size of your Downloads, Desktop, Documents, Videos and Pictures folders, and scan one with a click.
-- Or switch to file types: the total size of the videos, pictures, documents and audio on a drive, wherever they are. Click one to list its largest files.
-- Scan any drive or folder and list the files at or above a minimum size.
+- See the size of your Downloads, Desktop, Documents, Videos and Pictures folders. Click one to list its 10 largest files.
+- Or switch to file types: the total size of the videos, pictures, documents and audio on a drive, wherever they are. Click one to list its 10 largest files.
+- Scan any drive or folder and list the files at or above a minimum size. From a list of largest files, open it with **Custom scan**.
 - Filter and sort the results, and show a file in its folder.
 - Skip folders you choose in Settings.
 - Disk health in percent, temperature and hours powered on, where the disk reports them.
 - Total data read and written, power cycles, unsafe shutdowns, spare blocks (NVMe) and data errors, where the disk and its USB adapter report them.
 - Read and write speed test, with the four default tests of CrystalDiskMark.
-- Drives, health and folder sizes update by themselves while the page is open.
+- Drives, health, folder sizes and file types update by themselves while the page is open. On USB drives and memory cards, count the file types again with a click.
 
 **Network**
 

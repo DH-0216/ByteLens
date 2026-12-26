@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use windows_sys::Win32::UI::Shell;
 use super::health::{self, Health};
 use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{self, Speeds};
+use super::types;
 use super::watch::Watch;
 use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
@@ -38,10 +40,20 @@ pub enum Message {
     Done(std::io::Result<Report>),
 }
 
-pub enum TypesMessage {
-    Progress(Progress),
-    /// None if the drive cannot be read.
-    Done(Option<Vec<Report>>),
+/// The file types of a drive.
+pub struct FileTypes {
+    /// Counts, then follows the changes. Dropping it stops that.
+    worker: Option<Worker<types::Message>>,
+    /// Set when a message was read, which asks for the next one.
+    asked: Arc<AtomicBool>,
+    /// The folders that were left out.
+    ignored: Vec<String>,
+    pub counting: bool,
+    pub progress: Progress,
+    /// The numbers follow the changes on the drive by themselves.
+    pub live: bool,
+    /// None until first counted, and Some(None) if the drive cannot be read.
+    pub reports: Option<Option<Vec<Report>>>,
 }
 
 pub enum SpeedMessage {
@@ -81,8 +93,11 @@ pub struct DiskState {
     /// The folder and limit of the results on screen; the inputs may have changed since.
     pub scanned: PathBuf,
     pub scanned_min: u64,
-    /// The place in `scanner::TYPES` if the results are the largest files of one type.
-    pub scanned_type: Option<usize>,
+    /// What the results are of, if they are the largest files of a card that was clicked. None
+    /// for a scan with a minimum size.
+    pub title: Option<String>,
+    /// The inputs of a custom scan are open under the title.
+    pub custom: bool,
     pub settings: Shared,
     /// Show the drives in place of the large file scan.
     pub show_drives: bool,
@@ -102,10 +117,8 @@ pub struct DiskState {
     folder_watches: HashMap<usize, (Instant, Option<Watch>)>,
     /// The drive whose file types are shown in place of the user's own folders.
     pub types_of: Option<String>,
-    /// By drive: when its file types were added up, and the result. None if it cannot be read.
-    pub types: HashMap<String, (Instant, Option<Vec<Report>>)>,
-    /// The drive being read, and how far that is.
-    pub types_reader: Option<(String, Worker<TypesMessage>, Progress)>,
+    /// By drive.
+    pub types: HashMap<String, FileTypes>,
     /// The drive being speed tested. Dropping the worker stops the test.
     pub testing: Option<(String, Worker<SpeedMessage>)>,
     /// Last speed test of each drive, or why it failed.
@@ -154,7 +167,8 @@ impl DiskState {
             rows: Vec::new(),
             scanned: PathBuf::new(),
             scanned_min: 0,
-            scanned_type: None,
+            title: None,
+            custom: false,
             settings,
             folders: folders(),
             health: None,
@@ -167,7 +181,6 @@ impl DiskState {
             folder_watches: HashMap::new(),
             types_of: None,
             types: HashMap::new(),
-            types_reader: None,
             testing: None,
             speeds: HashMap::new(),
             default_min,
@@ -195,24 +208,41 @@ impl DiskState {
         }
         let root = PathBuf::from(target);
         let min = self.min_size.saturating_mul(self.unit.bytes());
+        self.scan(root, min, None, ctx);
+    }
+
+    /// Lists the largest files in one of the user's own folders.
+    pub fn show_folder(&mut self, index: usize, ctx: &egui::Context) {
+        let (name, _, path) = &self.folders[index];
+        let (title, root) = (Some((*name).to_owned()), PathBuf::from(path));
+        self.target = path.clone();
+        self.scan(root, 0, title, ctx);
+    }
+
+    fn scan(&mut self, root: PathBuf, min: u64, title: Option<String>, ctx: &egui::Context) {
         self.drives = scanner::drives();
         self.show_drives = false;
         // A scan and a speed test would slow each other down.
         self.stop_test();
         self.folder_reader = None;
-        self.types_reader = None;
+        self.stop_counting();
         self.scanned = root.clone();
         self.scanned_min = min;
-        self.scanned_type = None;
+        let listed = title.as_ref().map_or(usize::MAX, |_| types::LISTED);
+        self.title = title;
+        self.custom = false;
         self.rows.clear();
         let ignored = self.settings.borrow().ignored.clone();
         let ctx = ctx.clone();
         let worker = Worker::spawn(
             move || ctx.request_repaint(),
             move |cancel, send| {
-                let result = scanner::scan(&root, min, &ignored, cancel, &|p| {
+                let mut result = scanner::scan(&root, min, &ignored, cancel, &|p| {
                     send(Message::Progress(p.clone()))
                 });
+                if let Ok(report) = &mut result {
+                    report.files.truncate(listed);
+                }
                 send(Message::Done(result));
             },
         );
@@ -332,63 +362,84 @@ impl DiskState {
         ));
     }
 
-    /// Collects the file types of a drive, and starts reading the chosen drive the first time.
+    /// Collects the file types of the drives, and counts the chosen drive the first time.
     fn refresh_types(&mut self, ctx: &egui::Context) {
-        let mut done = false;
-        if let Some((root, worker, progress)) = &mut self.types_reader {
-            for message in worker.messages.try_iter() {
+        // An unplugged drive may come back with other files.
+        let drives = &self.drives;
+        self.types
+            .retain(|root, _| drives.iter().any(|d| d.root == *root));
+        for types in self.types.values_mut() {
+            for message in types.worker.iter().flat_map(|w| w.messages.try_iter()) {
                 match message {
-                    TypesMessage::Progress(p) => *progress = p,
-                    TypesMessage::Done(types) => {
-                        self.types.insert(root.clone(), (Instant::now(), types));
-                        done = true;
+                    types::Message::Progress(p) => types.progress = p,
+                    types::Message::Done { reports, live } => {
+                        types.reports = Some(reports);
+                        types.live = live;
+                        types.counting = false;
+                        types.asked.store(true, Ordering::Relaxed);
                     }
                 }
             }
         }
-        if done {
-            self.types_reader = None;
-        }
         let Some(root) = &self.types_of else { return };
-        // Unplugged.
         if !self.drives.iter().any(|d| d.root == *root) {
             self.types_of = self.drives.first().map(|d| d.root.clone());
             return;
         }
-        let reading = self.types_reader.as_ref().is_some_and(|r| r.0 == *root);
+        let types = self.types.get(root);
+        let old = types.is_none_or(|t| t.ignored != self.settings.borrow().ignored);
         // It would slow a speed test down.
-        if !reading && !self.types.contains_key(root) && self.testing.is_none() {
+        if old && self.testing.is_none() {
             self.read_types(root.clone(), ctx);
         }
     }
 
-    /// Adds up the file types of a drive, keeping the old values until the new ones arrive.
-    // shortcut: read once and then on request; following the change journal of the drive would
-    // keep it up to date.
+    /// Counts the file types of a drive, keeping the old values until the new ones arrive.
     pub fn read_types(&mut self, root: String, ctx: &egui::Context) {
         let ignored = self.settings.borrow().ignored.clone();
+        let asked = Arc::new(AtomicBool::new(true));
         let (ctx, path) = (ctx.clone(), PathBuf::from(&root));
+        let (leave_out, ask) = (ignored.clone(), asked.clone());
         let worker = Worker::spawn(
             move || ctx.request_repaint(),
-            move |cancel, send| {
-                let types = scanner::scan_types(&path, &ignored, cancel, &|p| {
-                    send(TypesMessage::Progress(p.clone()))
-                });
-                send(TypesMessage::Done(types.ok()));
-            },
+            move |cancel, send| types::follow(&path, &leave_out, cancel, &ask, send),
         );
-        self.types_reader = Some((root, worker, Progress::default()));
+        let reports = self.types.remove(&root).and_then(|t| t.reports);
+        let types = FileTypes {
+            worker: Some(worker),
+            asked,
+            ignored,
+            counting: true,
+            progress: Progress::default(),
+            live: false,
+            reports,
+        };
+        self.types.insert(root, types);
+    }
+
+    /// Counting a drive slows other work down. Following its changes does not.
+    fn stop_counting(&mut self) {
+        self.types.retain(|_, types| {
+            if types.counting {
+                types.worker = None;
+                types.counting = false;
+            }
+            types.reports.is_some()
+        });
     }
 
     /// Lists the largest files of one type, already found when they were added up.
-    pub fn show_type(&mut self, index: usize) {
+    pub fn show_type(&mut self, index: usize, name: &str) {
         let Some(root) = &self.types_of else { return };
-        let Some((_, Some(types))) = self.types.get(root) else {
+        let types = self.types.get(root).and_then(|t| t.reports.as_ref());
+        let Some(Some(types)) = types else {
             return;
         };
         self.status = Status::Done(types[index].clone());
         self.scanned = PathBuf::from(root);
-        self.scanned_type = Some(index);
+        self.title = Some(format!("{name} on {root}"));
+        self.custom = false;
+        self.target = root.clone();
         self.show_drives = false;
         self.refresh_rows();
     }
@@ -428,7 +479,7 @@ impl DiskState {
         );
         self.speeds.insert(root.clone(), Ok(Speeds::default()));
         self.folder_reader = None;
-        self.types_reader = None;
+        self.stop_counting();
         self.testing = Some((root, worker));
     }
 
@@ -605,6 +656,35 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_card_lists_files_of_any_size() {
+        let root = std::env::temp_dir().join(format!("bytelens-card-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..=types::LISTED {
+            std::fs::write(root.join(i.to_string()), [0; 1]).unwrap();
+        }
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        let path = root.to_string_lossy().into_owned();
+        state.folders = vec![("Test", Icon::Download, path)];
+        state.show_folder(0, &egui::Context::default());
+        let started = Instant::now();
+        while matches!(state.status, Status::Scanning { .. }) {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            state.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let Status::Done(report) = &state.status else {
+            panic!("no results");
+        };
+        let all = types::LISTED as u64 + 1;
+        assert_eq!(
+            (report.files.len() as u64, report.progress.files),
+            (all - 1, all)
+        );
+        assert_eq!(state.title.as_deref(), Some("Test"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn file_types_of_a_drive_are_read_and_listed() {
         let root = std::env::temp_dir().join(format!("bytelens-drive-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -622,18 +702,42 @@ mod tests {
         // A drive that is gone gives way to the first one.
         state.types_of = Some("?:\\".into());
         let started = Instant::now();
-        while !state.types.contains_key(&name) || state.types_reader.is_some() {
+        let wait_for = |state: &mut DiskState, size| loop {
             assert!(started.elapsed() < Duration::from_secs(20));
             state.refresh_types(&ctx);
+            let types = state.types.get(&name);
+            if let Some(Some(reports)) = types.and_then(|t| t.reports.as_ref())
+                && reports[0].progress.bytes == size
+            {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(5));
-        }
-        state.show_type(0);
+        };
+        wait_for(&mut state, 70);
+        state.show_type(0, "Videos");
         let Status::Done(report) = &state.status else {
             panic!("no results");
         };
         let sizes: Vec<_> = report.files.iter().map(|f| f.size).collect();
         assert_eq!((sizes, report.progress.bytes), (vec![40, 30], 70));
         assert_eq!((state.rows.len(), state.show_drives), (2, false));
+
+        std::fs::write(root.join("d.mp4"), [0; 100]).unwrap();
+        // For a drive that can be unplugged, the user counts again.
+        if !state.types[&name].live {
+            state.read_types(name.clone(), &ctx);
+        }
+        wait_for(&mut state, 170);
+        // Other folders to leave out need a new count.
+        let skip = root.join("sub");
+        std::fs::create_dir_all(&skip).unwrap();
+        std::fs::write(skip.join("e.mp4"), [0; 5]).unwrap();
+        if state.types[&name].live {
+            wait_for(&mut state, 175);
+        }
+        let skip = skip.to_string_lossy().into_owned();
+        state.settings.borrow_mut().ignored.push(skip);
+        wait_for(&mut state, 170);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
