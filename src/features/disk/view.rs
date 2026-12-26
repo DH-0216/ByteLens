@@ -195,25 +195,22 @@ fn drive_card(state: &DiskState, drive: &Drive, ui: &mut Ui) -> Option<Action> {
 
         ui.add_space(8.0);
         ui.columns(2, |columns| {
-            let ui = &mut columns[0];
+            action = test_button(state, &drive.root, &mut columns[0]);
+            let ui = &mut columns[1];
             let size = egui::vec2(ui.available_width(), 38.0);
             ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if let Some(Ok(_)) = speeds {
                     results_arrow(ui, &mut results);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    action = test_button(state, &drive.root, ui);
-                });
+                let label = RichText::new(format!("Scan {}", drive.root)).color(p.background);
+                if wide_button(ui, label, p.primary, true).clicked() {
+                    action = Some(Action::Scan(drive.root.clone()));
+                }
             });
-            let label = RichText::new(format!("Scan {}", drive.root)).color(p.background);
-            if wide_button(&mut columns[1], label, p.primary, true).clicked() {
-                action = Some(Action::Scan(drive.root.clone()));
-            }
         });
 
-        // Below the buttons, so "Cancel" stays where "Test speed" was clicked.
+        // Below the buttons, so "Cancel test" stays where "Test speed" was clicked.
         match speeds {
             Some(Ok(speeds)) => {
                 results.show_body_unindented(ui, |ui| speed_table(ui, &drive.root, speeds));
@@ -344,7 +341,7 @@ fn test_button(state: &DiskState, root: &str, ui: &mut Ui) -> Option<Action> {
         ui.spacing_mut().interact_size.y = 38.0;
         let button = ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(18.0));
-            wide_button(ui, label("Cancel"), p.container_high, true)
+            wide_button(ui, label("Cancel test"), p.container_high, true)
         });
         return button.inner.clicked().then_some(Action::Cancel);
     }
