@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::Shell;
 use super::health::{self, Health};
 use super::scanner::{self, Drive, Progress, Report};
 use super::speed::{self, Speeds};
+use super::watch::Watch;
 use crate::core::format::format_bytes;
 use crate::core::settings::{Shared, Unit};
 use crate::core::worker::Worker;
@@ -28,8 +29,9 @@ const FOLDER_EVERY: Duration = Duration::from_secs(2);
 
 /// The drives, and the logs of the NVMe disks by drive letter.
 type Drives = (Vec<Drive>, Vec<(char, health::Log)>);
-/// The place of a folder, its size if it can be read, and how long that took.
-type FolderSize = (usize, Option<u64>, Duration);
+/// The place of a folder, its size if it can be read, how long that took, and what tells if it
+/// changes. Without a watch it is read again and again.
+type FolderSize = (usize, Option<u64>, Duration, Option<Watch>);
 
 pub enum Message {
     Progress(Progress),
@@ -90,8 +92,8 @@ pub struct DiskState {
     /// By place in `folders`. No entry until first read; None if the folder cannot be read.
     pub folder_sizes: HashMap<usize, Option<u64>>,
     folder_reader: Option<Worker<FolderSize>>,
-    /// When to read each one again. No entry means now.
-    folders_due: HashMap<usize, Instant>,
+    /// When each one may be read again, if it has changed. No entry means read it now.
+    folder_watches: HashMap<usize, (Instant, Option<Watch>)>,
     /// The drive being speed tested. Dropping the worker stops the test.
     pub testing: Option<(String, Worker<SpeedMessage>)>,
     /// Last speed test of each drive, or why it failed.
@@ -150,7 +152,7 @@ impl DiskState {
             drives_asked: None,
             folder_sizes: HashMap::new(),
             folder_reader: None,
-            folders_due: HashMap::new(),
+            folder_watches: HashMap::new(),
             testing: None,
             speeds: HashMap::new(),
             default_min,
@@ -255,7 +257,7 @@ impl DiskState {
         ctx.request_repaint_after(DRIVES_EVERY);
     }
 
-    /// Adds up the user's own folders again and again while the drives page is open.
+    /// Adds up the user's own folders, and again when they change, while the drives page is open.
     fn refresh_folders(&mut self, ctx: &egui::Context) {
         // It would slow a speed test down.
         if self.testing.is_some() {
@@ -264,11 +266,11 @@ impl DiskState {
         if let Some(reader) = &self.folder_reader {
             loop {
                 match reader.messages.try_recv() {
-                    Ok((folder, size, took)) => {
+                    Ok((folder, size, took, watch)) => {
                         self.folder_sizes.insert(folder, size);
                         // A large folder waits longer, to be read a tenth of the time at most.
                         let due = Instant::now() + FOLDER_EVERY.max(took * 9);
-                        self.folders_due.insert(folder, due);
+                        self.folder_watches.insert(folder, (due, watch));
                     }
                     Err(TryRecvError::Empty) => return,
                     Err(TryRecvError::Disconnected) => break,
@@ -277,9 +279,17 @@ impl DiskState {
             self.folder_reader = None;
         }
         let now = Instant::now();
-        let due = |i: &usize| self.folders_due.get(i).is_none_or(|&due| due <= now);
-        let folders = self.folders.iter().map(|f| PathBuf::from(&f.2));
-        let folders: Vec<_> = folders.enumerate().filter(|(i, _)| due(i)).collect();
+        let mut folders = Vec::new();
+        for (i, (_, _, path)) in self.folders.iter().enumerate() {
+            let due = self.folder_watches.get(&i).is_none_or(|(due, watch)| {
+                *due <= now && watch.as_ref().is_none_or(Watch::changed)
+            });
+            if due {
+                // Taken out, so a reading that is stopped halfway starts again.
+                let watch = self.folder_watches.remove(&i).and_then(|(_, watch)| watch);
+                folders.push((i, PathBuf::from(path), watch));
+            }
+        }
         if folders.is_empty() {
             return;
         }
@@ -287,15 +297,19 @@ impl DiskState {
         self.folder_reader = Some(Worker::spawn(
             move || ctx.request_repaint(),
             move |cancel, send| {
-                for (i, folder) in folders {
+                for (i, folder, watch) in folders {
                     let started = Instant::now();
+                    // Before the reading, or a change during it would be missed.
+                    let watch = watch.or_else(|| Watch::new(&folder));
                     // No file is this large, so none are listed.
                     let report = scanner::scan(&folder, u64::MAX, &[], cancel, &|_| {});
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
                     let size = report.ok().map(|r| r.progress.bytes);
-                    send((i, size, started.elapsed()));
+                    // The watch of a folder that is gone would not see a new one at its place.
+                    let watch = watch.filter(|_| size.is_some());
+                    send((i, size, started.elapsed(), watch));
                 }
             },
         ));
@@ -472,18 +486,41 @@ mod tests {
             ("Missing", Icon::Download, path(&root.join("missing"))),
         ];
         let ctx = egui::Context::default();
-        let mut wait_for = |size| {
+        // One round, without the pause between two readings.
+        let refresh = |state: &mut DiskState| {
+            for (due, _) in state.folder_watches.values_mut() {
+                *due = Instant::now();
+            }
+            state.refresh_folders(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let wait_for = |state: &mut DiskState, size| {
             let started = Instant::now();
-            while state.folder_sizes != HashMap::from([(0, Some(size)), (1, None)]) {
+            while state.folder_sizes != HashMap::from([(0, size), (1, None)]) {
                 assert!(started.elapsed() < Duration::from_secs(20));
-                state.folders_due.clear();
-                state.refresh_folders(&ctx);
-                std::thread::sleep(Duration::from_millis(5));
+                refresh(state);
             }
         };
-        wait_for(300);
+        wait_for(&mut state, Some(300));
+
+        // Left alone, it is not read again. Windows may still report the files written above.
+        let started = Instant::now();
+        let mut quiet = 0;
+        while quiet < 40 {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            refresh(&mut state);
+            let waiting = state.folder_watches.contains_key(&0);
+            quiet = if waiting { quiet + 1 } else { 0 };
+        }
+
         std::fs::write(root.join("b.bin"), [0; 50]).unwrap();
-        wait_for(350);
+        wait_for(&mut state, Some(350));
+        std::fs::write(root.join("sub/a.bin"), [0; 700]).unwrap();
+        wait_for(&mut state, Some(750));
+        std::fs::remove_dir_all(&root).unwrap();
+        wait_for(&mut state, None);
+        std::fs::create_dir_all(&root).unwrap();
+        wait_for(&mut state, Some(0));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

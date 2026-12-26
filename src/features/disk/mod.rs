@@ -6,6 +6,7 @@ mod scanner;
 mod speed;
 mod state;
 mod view;
+mod watch;
 
 use eframe::egui;
 
