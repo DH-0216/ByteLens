@@ -103,51 +103,58 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
         fill(50.0, y, width, 10.0, color);
     }
 
-    // The header with the search box, and the heading below it.
+    // The header, and the heading below it.
     fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
-    let search = at(964.0, 16.0, 260.0, 32.0);
-    painter.rect(search, 1.5, p.container_lowest, line, StrokeKind::Inside);
     fill(244.0, 92.0, 98.0, 13.0, p.on_surface);
     fill(244.0, 121.0, 355.0, 8.0, p.on_surface);
 
     // Two drives, one almost full.
-    for (x, used, color) in [(244.0, 0.97, p.full), (758.0, 0.55, p.roomy)] {
-        painter.rect_filled(at(x, 150.0, 498.0, 372.0), 2, fills.card);
-        fill(x + 16.0, 166.0, 40.0, 40.0, p.container_high);
-        fill(x + 68.0, 170.0, 28.0, 13.0, p.on_surface);
-        fill(x + 68.0, 192.0, 200.0, 8.0, p.on_surface_variant);
+    for (x, used, color) in [(244.0, 0.97, p.full), (676.0, 0.55, p.roomy)] {
+        painter.rect_filled(at(x, 150.0, 420.0, 229.0), 2, fills.card);
+        fill(x + 14.0, 164.0, 32.0, 32.0, p.container_high);
+        fill(x + 54.0, 168.0, 22.0, 11.0, p.on_surface);
+        fill(x + 54.0, 186.0, 200.0, 8.0, p.on_surface_variant);
+        fill(x + 392.0, 172.0, 4.0, 14.0, p.on_surface_variant);
 
-        let center = at(x + 129.0, 302.0, 0.0, 0.0).min;
-        let width = 10.0 * SCALE;
-        painter.add(arc(center, 65.0 * SCALE, width, 1.0, p.container_high));
-        painter.add(arc(center, 65.0 * SCALE, width, used, color));
-        fill(x + 92.0, 290.0, 74.0, 14.0, p.on_surface);
-        fill(x + 88.0, 382.0, 82.0, 8.0, p.on_surface_variant);
+        let center = at(x + 88.0, 257.0, 0.0, 0.0).min;
+        let width = 8.0 * SCALE;
+        painter.add(arc(center, 44.0 * SCALE, width, 1.0, p.container_high));
+        painter.add(arc(center, 44.0 * SCALE, width, used, color));
+        fill(x + 60.0, 249.0, 56.0, 12.0, p.on_surface);
+        fill(x + 48.0, 313.0, 80.0, 8.0, p.on_surface_variant);
 
         for row in 0..5 {
-            let y = 236.0 + row as f32 * 43.0;
-            fill(x + 263.0, y, 80.0, 7.0, p.on_surface_variant);
-            fill(x + 263.0, y + 16.0, 50.0, 10.0, p.on_surface);
+            let y = 213.0 + row as f32 * 32.0;
+            fill(x + 190.0, y, 74.0, 6.0, p.on_surface_variant);
+            fill(x + 190.0, y + 13.0, 48.0, 8.0, p.on_surface);
             if row < 4 {
-                fill(x + 378.0, y, 74.0, 7.0, p.on_surface_variant);
-                fill(x + 378.0, y + 16.0, 44.0, 10.0, p.on_surface);
+                fill(x + 311.0, y, 66.0, 6.0, p.on_surface_variant);
+                fill(x + 311.0, y + 13.0, 42.0, 8.0, p.on_surface);
             }
-        }
-        for (x, fill_color, text) in [
-            (x + 16.0, p.container_high, p.on_surface),
-            (x + 256.0, p.primary, p.background),
-        ] {
-            fill(x, 468.0, 227.0, 38.0, fill_color);
-            fill(x + 80.0, 482.0, 67.0, 10.0, text);
         }
     }
 
-    // The custom scan.
-    painter.rect_filled(at(244.0, 538.0, 1012.0, 72.0), 2, fills.card);
-    fill(260.0, 554.0, 40.0, 40.0, p.container_high);
-    fill(312.0, 560.0, 100.0, 11.0, p.on_surface);
-    fill(312.0, 582.0, 230.0, 8.0, p.on_surface_variant);
-    fill(1180.0, 555.0, 60.0, 38.0, p.container_high);
+    // The sizes and folders to find large files with.
+    painter.rect_filled(at(244.0, 391.0, 1012.0, 182.0), 2, fills.card);
+    fill(260.0, 411.0, 127.0, 14.0, p.on_surface);
+    fill(260.0, 434.0, 133.0, 8.0, p.on_surface_variant);
+    fill(631.0, 409.0, 50.0, 32.0, p.container_high);
+    for (x, color) in [
+        (485.0, p.on_surface_variant),
+        (562.0, p.on_surface_variant),
+        (641.0, p.secondary),
+        (699.0, p.on_surface_variant),
+    ] {
+        fill(x, 421.0, 32.0, 9.0, color);
+    }
+    for tile in 0..6 {
+        let x = 260.0 + tile as f32 * 164.7;
+        let outline = at(x, 461.0, 156.7, 96.0);
+        painter.rect_stroke(outline, 1.5, line, StrokeKind::Inside);
+        fill(x + 68.0, 475.0, 20.0, 20.0, p.primary);
+        fill(x + 46.0, 511.0, 64.0, 9.0, p.on_surface);
+        fill(x + 56.0, 532.0, 44.0, 8.0, p.on_surface_variant);
+    }
     painter.rect_stroke(window, 2, line, StrokeKind::Outside);
 
     let border = if selected || response.has_focus() {
