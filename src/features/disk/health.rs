@@ -11,6 +11,8 @@ use std::process::Command;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 pub struct Health {
+    /// Windows' number for the disk.
+    pub disk: u32,
     pub model: String,
     /// "NVMe SSD", "USB HDD"
     pub kind: String,
@@ -95,10 +97,10 @@ pub fn read() -> HashMap<char, Health> {
 }
 
 /// One block of a disk's own log.
-type Log = [u8; 512];
+pub type Log = [u8; 512];
 
 /// The SMART / Health log straight from an NVMe disk. None for every other kind.
-fn nvme_log(disk: u32) -> Option<Log> {
+pub fn nvme_log(disk: u32) -> Option<Log> {
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
     // STORAGE_PROTOCOL_SPECIFIC_DATA, with the log placed right behind it.
     const HEADER: u32 = 40;
@@ -258,7 +260,7 @@ impl Health {
     }
 
     /// Windows' own counters can say 0 wear for an NVMe disk that is worn, so its log wins.
-    fn use_nvme_log(&mut self, log: &Log) {
+    pub fn use_nvme_log(&mut self, log: &Log) {
         let kelvin = u32::from(u16::from_le_bytes([log[1], log[2]]));
         self.temperature = kelvin.checked_sub(273).filter(|&t| t > 0);
         // Passes 100 on a disk that outlives its rating.
@@ -309,7 +311,9 @@ fn parse(line: &str) -> Option<(char, u32, Health)> {
         "4" => "SSD",
         _ => "",
     };
+    let number = number.parse().ok()?;
     let health = Health {
+        disk: number,
         model: model.trim().to_owned(),
         kind: format!("{bus} {media}").trim().to_owned(),
         status: match status {
@@ -328,7 +332,7 @@ fn parse(line: &str) -> Option<(char, u32, Health)> {
         hours: hours.parse().ok().filter(|&h| h > 0),
         details: None,
     };
-    Some((letter.chars().next()?, number.parse().ok()?, health))
+    Some((letter.chars().next()?, number, health))
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -16,10 +18,18 @@ use crate::core::worker::Worker;
 use crate::core::{shell, startup};
 use crate::ui::widgets::icon::Icon;
 
-/// How often the drives page reads the free space again, and which drives there are.
-const DRIVES_EVERY: Duration = Duration::from_secs(5);
-/// Slower to read, and it changes less.
-const HEALTH_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often the drives page reads the free space again, which drives there are, and the logs of
+/// NVMe disks.
+const DRIVES_EVERY: Duration = Duration::from_secs(2);
+/// The full reading takes a second or two of work. Other disks have only this one.
+const HEALTH_EVERY: Duration = Duration::from_secs(60);
+/// The least time between two readings of the size of a folder.
+const FOLDER_EVERY: Duration = Duration::from_secs(2);
+
+/// The drives, and the logs of the NVMe disks by drive letter.
+type Drives = (Vec<Drive>, Vec<(char, health::Log)>);
+/// The place of a folder, its size if it can be read, and how long that took.
+type FolderSize = (usize, Option<u64>, Duration);
 
 pub enum Message {
     Progress(Progress),
@@ -75,8 +85,13 @@ pub struct DiskState {
     health_reader: Option<Worker<HashMap<char, Health>>>,
     /// When the last reading was started. None asks for a new one.
     health_asked: Option<Instant>,
-    drives_reader: Option<Worker<Vec<Drive>>>,
+    drives_reader: Option<Worker<Drives>>,
     drives_asked: Option<Instant>,
+    /// By place in `folders`. No entry until first read; None if the folder cannot be read.
+    pub folder_sizes: HashMap<usize, Option<u64>>,
+    folder_reader: Option<Worker<FolderSize>>,
+    /// When to read each one again. No entry means now.
+    folders_due: HashMap<usize, Instant>,
     /// The drive being speed tested. Dropping the worker stops the test.
     pub testing: Option<(String, Worker<SpeedMessage>)>,
     /// Last speed test of each drive, or why it failed.
@@ -133,6 +148,9 @@ impl DiskState {
             health_asked: None,
             drives_reader: None,
             drives_asked: None,
+            folder_sizes: HashMap::new(),
+            folder_reader: None,
+            folders_due: HashMap::new(),
             testing: None,
             speeds: HashMap::new(),
             default_min,
@@ -164,6 +182,7 @@ impl DiskState {
         self.show_drives = false;
         // A scan and a speed test would slow each other down.
         self.stop_test();
+        self.folder_reader = None;
         self.scanned = root.clone();
         self.scanned_min = min;
         self.rows.clear();
@@ -197,9 +216,14 @@ impl DiskState {
     /// Off the UI thread, as a sleeping or disconnected drive can take seconds to answer.
     fn refresh_drives(&mut self, ctx: &egui::Context) {
         if let Some(reader) = &self.drives_reader {
-            let Ok(drives) = reader.messages.try_recv() else {
+            let Ok((drives, logs)) = reader.messages.try_recv() else {
                 return;
             };
+            for (letter, log) in logs {
+                if let Some(disk) = self.health.as_mut().and_then(|h| h.get_mut(&letter)) {
+                    disk.use_nvme_log(&log);
+                }
+            }
             self.drives_reader = None;
             if !drives
                 .iter()
@@ -215,13 +239,66 @@ impl DiskState {
             .is_none_or(|t| t.elapsed() >= DRIVES_EVERY)
         {
             self.drives_asked = Some(Instant::now());
+            let disks = self.health.iter().flatten();
+            let disks: Vec<_> = disks.map(|(letter, h)| (*letter, h.disk)).collect();
             let wake = ctx.clone();
             self.drives_reader = Some(Worker::spawn(
                 move || wake.request_repaint(),
-                |_, send| send(scanner::drives()),
+                move |_, send| {
+                    let logs = disks.into_iter();
+                    let logs =
+                        logs.filter_map(|(letter, disk)| Some((letter, health::nvme_log(disk)?)));
+                    send((scanner::drives(), logs.collect()));
+                },
             ));
         }
         ctx.request_repaint_after(DRIVES_EVERY);
+    }
+
+    /// Adds up the user's own folders again and again while the drives page is open.
+    fn refresh_folders(&mut self, ctx: &egui::Context) {
+        // It would slow a speed test down.
+        if self.testing.is_some() {
+            return;
+        }
+        if let Some(reader) = &self.folder_reader {
+            loop {
+                match reader.messages.try_recv() {
+                    Ok((folder, size, took)) => {
+                        self.folder_sizes.insert(folder, size);
+                        // A large folder waits longer, to be read a tenth of the time at most.
+                        let due = Instant::now() + FOLDER_EVERY.max(took * 9);
+                        self.folders_due.insert(folder, due);
+                    }
+                    Err(TryRecvError::Empty) => return,
+                    Err(TryRecvError::Disconnected) => break,
+                }
+            }
+            self.folder_reader = None;
+        }
+        let now = Instant::now();
+        let due = |i: &usize| self.folders_due.get(i).is_none_or(|&due| due <= now);
+        let folders = self.folders.iter().map(|f| PathBuf::from(&f.2));
+        let folders: Vec<_> = folders.enumerate().filter(|(i, _)| due(i)).collect();
+        if folders.is_empty() {
+            return;
+        }
+        let ctx = ctx.clone();
+        self.folder_reader = Some(Worker::spawn(
+            move || ctx.request_repaint(),
+            move |cancel, send| {
+                for (i, folder) in folders {
+                    let started = Instant::now();
+                    // No file is this large, so none are listed.
+                    let report = scanner::scan(&folder, u64::MAX, &[], cancel, &|_| {});
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let size = report.ok().map(|r| r.progress.bytes);
+                    send((i, size, started.elapsed()));
+                }
+            },
+        ));
     }
 
     /// Stops a running speed test. Half a result would look like a finished one, so it goes too.
@@ -258,6 +335,7 @@ impl DiskState {
             },
         );
         self.speeds.insert(root.clone(), Ok(Speeds::default()));
+        self.folder_reader = None;
         self.testing = Some((root, worker));
     }
 
@@ -272,6 +350,7 @@ impl DiskState {
             self.read_health(ctx);
         }
         self.refresh_drives(ctx);
+        self.refresh_folders(ctx);
         if let Some(reader) = &self.health_reader
             && let Ok(health) = reader.messages.try_recv()
         {
@@ -379,6 +458,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(state.health_asked.is_none());
+    }
+
+    #[test]
+    fn folder_sizes_follow_the_files() {
+        let root = std::env::temp_dir().join(format!("bytelens-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.bin"), [0; 300]).unwrap();
+        let mut state = DiskState::new(Rc::new(RefCell::new(Settings::default())));
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        state.folders = vec![
+            ("Test", Icon::Download, path(&root)),
+            ("Missing", Icon::Download, path(&root.join("missing"))),
+        ];
+        let ctx = egui::Context::default();
+        let mut wait_for = |size| {
+            let started = Instant::now();
+            while state.folder_sizes != HashMap::from([(0, Some(size)), (1, None)]) {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                state.folders_due.clear();
+                state.refresh_folders(&ctx);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for(300);
+        std::fs::write(root.join("b.bin"), [0; 50]).unwrap();
+        wait_for(350);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
