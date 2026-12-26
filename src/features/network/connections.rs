@@ -98,8 +98,8 @@ fn address(ip: IpAddr, port: u32) -> SocketAddr {
     SocketAddr::new(ip.to_canonical(), u16::from_be(port as u16))
 }
 
-pub fn connections() -> io::Result<Vec<Connection>> {
-    let names = process_names();
+/// `names` are the running processes, from [`process_names`].
+pub fn connections(names: &HashMap<u32, String>) -> io::Result<Vec<Connection>> {
     let connection = |pid: u32, state: u32, local, remote| Connection {
         pid,
         app: names
@@ -155,7 +155,7 @@ mod tests {
             let client = std::net::TcpStream::connect(server).unwrap();
             let _accepted = listener.accept().unwrap();
 
-            let found = connections().unwrap();
+            let found = connections(&process_names()).unwrap();
             let ours = found
                 .iter()
                 .find(|c| c.local == client.local_addr().unwrap())

@@ -26,7 +26,7 @@ const SESSION: &str = "ByteLens-Network";
 /// table may disagree on which end is "source", so the order carries no meaning.
 pub type Key = (u32, SocketAddr, SocketAddr);
 
-/// Bytes since the last [`Trace::take`], as (received, sent).
+/// Bytes since the counters were last emptied, as (received, sent).
 pub type Totals = HashMap<Key, (u64, u64)>;
 
 pub fn key(pid: u32, a: SocketAddr, b: SocketAddr) -> Key {

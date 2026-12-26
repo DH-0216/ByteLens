@@ -164,9 +164,10 @@ fn sample(
     while !cancel.load(Ordering::Relaxed) {
         let now = Instant::now();
         let adapters = adapters::adapters();
-        let connections = connections::connections();
+        let running = connections::process_names();
+        let connections = connections::connections(&running);
         let traffic = totals.map(|totals| {
-            names.extend(connections::process_names());
+            names.extend(running);
             std::mem::take(&mut *totals.lock().unwrap_or_else(|e| e.into_inner()))
         });
         {

@@ -54,8 +54,10 @@ pub struct History {
     /// Newest first, filling up while loading.
     days: Vec<Day>,
     last_24_hours: Option<Day>,
-    /// (received, sent) from power-on until ByteLens started. Read once: live counting takes over from there.
+    /// (received, sent) from power-on until ByteLens started. Live counting takes over from there.
     pub before_start: Option<(u64, u64)>,
+    /// When that was. Kept on a refresh, or data counted live since would be added twice.
+    started: Option<i64>,
     range: Range,
     pub done: bool,
     /// When the records on screen were asked for; they do not update by themselves.
@@ -74,11 +76,12 @@ impl History {
         self.read_at = Some(Instant::now());
         self.error = None;
         self.incomplete = false;
+        let started = *self.started.get_or_insert_with(history::now);
         let ctx = ctx.clone();
         self.worker = Some(Worker::spawn(
             move || ctx.request_repaint(),
-            |cancel, send| {
-                let result = history::load(cancel, &|part| send(Message::Part(part)));
+            move |cancel, send| {
+                let result = history::load(started, cancel, &|part| send(Message::Part(part)));
                 send(Message::Done(result.map_err(|e| e.to_string())));
             },
         ));
@@ -89,8 +92,8 @@ impl History {
         for message in worker.messages.try_iter() {
             match message {
                 Message::Part(Part::Day(day)) => self.days.push(day),
-                Message::Part(Part::SinceTurnedOn(day)) => {
-                    self.before_start.get_or_insert(of_day(&day, None));
+                Message::Part(Part::BeforeStart(day)) => {
+                    self.before_start = Some(of_day(&day, None));
                 }
                 Message::Part(Part::Last24Hours(day)) => self.last_24_hours = Some(day),
                 Message::Done(result) => {
@@ -335,6 +338,16 @@ fn table(apps: &[(&str, (u64, u64))], needle: &str, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_keeps_the_time_live_counting_started() {
+        let mut history = History {
+            started: Some(5),
+            ..History::default()
+        };
+        history.load(&egui::Context::default());
+        assert_eq!(history.started, Some(5));
+    }
 
     #[test]
     fn age_reads_in_minutes_then_hours() {
