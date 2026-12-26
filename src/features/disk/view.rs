@@ -320,10 +320,15 @@ fn menu_items(state: &DiskState, root: &str) -> Vec<MenuItem> {
 fn drive_menu(ui: &mut Ui, root: &str, items: &[MenuItem]) -> Option<Action> {
     let label = format!("Options for {root}");
     let dots = icon::button(ui, Icon::EllipsisVertical, 14.0, 24.0, &label);
-    // Beside the dots; on their left at the edge of the window.
+    // Right of the dots and just below them, so it covers little of the card. Where the window
+    // ends too soon, straight below or above them.
+    let beside = egui::RectAlign {
+        parent: egui::Align2::RIGHT_BOTTOM,
+        child: egui::Align2::LEFT_TOP,
+    };
     let menu = egui::Popup::menu(&dots)
-        .align(egui::RectAlign::RIGHT_START)
-        .align_alternatives(&[egui::RectAlign::LEFT_START])
+        .align(beside)
+        .align_alternatives(&[egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END])
         .gap(4.0);
     let clicked = menu.show(|ui| {
         ui.set_min_width(110.0);
