@@ -26,7 +26,7 @@ ByteLens never deletes, moves or changes the files it scans. It writes only its 
 
 ## Download
 
-[Download the latest version](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe) and run the installer. [Older versions and release notes](https://github.com/DH-0216/ByteLens/releases) are on the releases page.
+[Download the latest version](https://github.com/DH-0216/ByteLens/releases/latest/download/ByteLens-setup.exe) and run the installer. It asks for administrator rights, because it installs ByteLens in Program Files. [Older versions and release notes](https://github.com/DH-0216/ByteLens/releases) are on the releases page.
 
 ## Preview
 
@@ -64,7 +64,7 @@ The screenshots use sample data.
 
 - Dark, light or system mode.
 - Solid, Mica or Acrylic theme, each with a small preview. Mica and Acrylic need Windows 11 version 22H2 or newer.
-- Start with Windows.
+- Start with Windows, as administrator and without a prompt. Needs the installed copy in Program Files.
 - Keep running in the system tray when the window is closed.
 - Default minimum file size.
 - Folders to ignore.
@@ -78,7 +78,7 @@ ByteLens asks GitHub for the latest release each time it starts. If there is a n
 
 ## Administrator rights
 
-ByteLens asks for them each time it starts. If you decline, it still runs, but it cannot:
+If **Start with Windows** is on, ByteLens gets them when you sign in, without asking. Otherwise it asks each time you open it. If you decline, it still runs, but it cannot:
 
 - measure how much data each app is using right now;
 - scan folders that a standard account cannot read.

@@ -12,7 +12,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["accesskit"
 lucide-icons = "=0.576.0"
 # The system tray icon and its menu.
 tray-icon = { version = "0.27", default-features = false }
-windows = { version = "0.62", features = ["Data_Json", "Networking_Connectivity", "Foundation", "Foundation_Collections"] }
+windows = { version = "0.62", features = ["Data_Json", "Networking_Connectivity", "Foundation", "Foundation_Collections", "Win32_System_Com", "Win32_System_Ole", "Win32_System_TaskScheduler", "Win32_System_Variant"] }
 
 # Already pulled in by eframe; listed only to switch on the emoji fonts, so network and
 # file names with emoji do not draw as boxes.
@@ -48,6 +48,7 @@ features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ]
 
 # Builds the Windows setup.exe: cargo packager --release
@@ -67,6 +68,8 @@ formats = ["nsis"]
 icons = ["assets/icon.ico"]
 
 [package.metadata.packager.nsis]
+# In Program Files, where only administrators can change the program: it runs as one.
+installer-mode = "perMachine"
 installer-icon = "assets/icon.ico"
 template = "assets/installer/installer.nsi"
 header-image = "assets/installer/header.bmp"
