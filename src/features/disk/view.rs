@@ -141,7 +141,7 @@ fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
             {
                 let size = state.folder_sizes.get(&i);
                 let size = size.map(|s| s.map_or("\u{2014}".to_owned(), format_bytes));
-                if folder_tile(ui, name, size.as_deref(), *icon, false)
+                if folder_tile(ui, name, size.as_deref(), *icon, None)
                     .on_hover_text(path)
                     .clicked()
                 {
@@ -151,7 +151,8 @@ fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
             }
             let ui = &mut columns[state.folders.len()];
             let icon = Icon::FolderSearch;
-            if folder_tile(ui, "Other folder", Some("Choose"), icon, state.other_folder).clicked() {
+            let open = Some(state.other_folder);
+            if folder_tile(ui, "Other folder", Some("Choose"), icon, open).clicked() {
                 state.other_folder = !state.other_folder;
                 opened = state.other_folder;
             }
@@ -185,54 +186,62 @@ fn folder_tiles(state: &mut DiskState, ui: &mut Ui) {
     }
 }
 
-/// A large button with the icon above the name, and `detail` below it: None while it is read.
+/// A large button: the icon, then the name with `detail` in large text below it, None while it is
+/// read. `open` is for a tile that opens something below it, not a scan.
 fn folder_tile(
     ui: &mut Ui,
     name: &str,
     detail: Option<&str>,
     icon: Icon,
-    open: bool,
+    open: Option<bool>,
 ) -> egui::Response {
     let p = theme::palette(ui.visuals().dark_mode);
-    let size = egui::vec2(ui.available_width(), 96.0);
+    let size = egui::vec2(ui.available_width(), 124.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| {
         let label = format!("{name}, {}", detail.unwrap_or("reading size"));
         WidgetInfo::labeled(egui::Role::Button, true, label)
     });
-    let visuals = ui.style().interact(&response);
-    let (fill, stroke) = if open {
+    // At rest it looks like the drive cards.
+    let (fill, stroke) = if open == Some(true) {
         (p.container_high, Stroke::new(1.0, p.primary))
-    } else {
+    } else if response.hovered() || response.has_focus() {
+        let visuals = ui.style().interact(&response);
         (visuals.weak_bg_fill, visuals.bg_stroke)
+    } else {
+        (ui.visuals().faint_bg_color, Stroke::NONE)
     };
     let painter = ui.painter();
-    painter.rect(rect, 10, fill, stroke, egui::StrokeKind::Inside);
-    let center = rect.center();
-    icon::paint(
-        painter,
-        center - egui::vec2(0.0, 22.0),
-        24.0,
-        icon,
-        p.primary,
-    );
-    painter.text(
-        center + egui::vec2(0.0, 7.0),
-        egui::Align2::CENTER_CENTER,
-        name,
-        egui::TextStyle::Button.resolve(ui.style()),
-        visuals.text_color(),
-    );
-    let line = center + egui::vec2(0.0, 28.0);
+    painter.rect(rect, 12, fill, stroke, egui::StrokeKind::Inside);
+
+    let inner = rect.shrink(14.0);
+    let square = egui::Rect::from_min_size(inner.min, egui::Vec2::splat(36.0));
+    painter.rect_filled(square, 10, p.primary.gamma_multiply(0.14));
+    icon::paint(painter, square.center(), 20.0, icon, p.primary);
+    let arrow = match open {
+        None => Icon::ChevronRight,
+        Some(false) => Icon::ChevronDown,
+        Some(true) => Icon::ChevronUp,
+    };
+    let corner = egui::pos2(inner.right() - 8.0, square.center().y);
+    icon::paint(painter, corner, 16.0, arrow, p.on_surface_variant);
+
+    let large = |text: &str| RichText::new(text).size(18.0).variation("wght", 600.0);
+    let paint = |text: RichText, y: f32, color: Color32| {
+        let text = egui::WidgetText::from(text);
+        let extend = Some(egui::TextWrapMode::Extend);
+        let galley = text.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body);
+        painter.galley(egui::pos2(inner.left(), y), galley, color);
+    };
+    let name = RichText::new(name).small();
+    paint(name, inner.top() + 50.0, p.on_surface_variant);
+    let y = inner.top() + 70.0;
     if let Some(detail) = detail {
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let color = p.on_surface_variant;
-        painter.text(line, egui::Align2::CENTER_CENTER, detail, font, color);
+        paint(large(detail), y, p.on_surface);
     } else {
-        let place = egui::Rect::from_center_size(line, egui::vec2(rect.width(), 16.0));
-        let middle = Layout::top_down(Align::Center);
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(middle));
-        skeleton(&mut ui, RichText::new("88.8 GB").small());
+        let place = inner.with_min_y(y);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        skeleton(&mut ui, large("88.8 GB"));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

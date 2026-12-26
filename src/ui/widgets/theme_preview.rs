@@ -106,35 +106,35 @@ pub fn theme_preview(ui: &mut Ui, backdrop: Backdrop, selected: bool) -> bool {
     // The folders to find large files in.
     for tile in 0..6 {
         let x = 244.0 + tile as f32 * 170.0;
-        let outline = at(x, 88.0, 162.0, 96.0);
-        painter.rect_stroke(outline, 1.5, line, StrokeKind::Inside);
-        fill(x + 71.0, 102.0, 20.0, 20.0, p.primary);
-        fill(x + 49.0, 138.0, 64.0, 9.0, p.on_surface);
-        fill(x + 59.0, 159.0, 44.0, 8.0, p.on_surface_variant);
+        painter.rect_filled(at(x, 88.0, 162.0, 124.0), 2, fills.card);
+        fill(x + 14.0, 102.0, 36.0, 36.0, p.primary.gamma_multiply(0.14));
+        fill(x + 23.0, 111.0, 18.0, 18.0, p.primary);
+        fill(x + 14.0, 156.0, 60.0, 8.0, p.on_surface_variant);
+        fill(x + 14.0, 177.0, 74.0, 13.0, p.on_surface);
     }
 
     // The header, and the heading of the drives.
     fill(244.0, 22.0, 116.0, 18.0, p.on_surface);
-    fill(244.0, 208.0, 98.0, 13.0, p.on_surface);
-    fill(244.0, 237.0, 372.0, 8.0, p.on_surface);
+    fill(244.0, 236.0, 98.0, 13.0, p.on_surface);
+    fill(244.0, 265.0, 372.0, 8.0, p.on_surface);
 
     // Two drives, one almost full.
     for (x, used, color) in [(244.0, 0.97, p.full), (676.0, 0.55, p.roomy)] {
-        painter.rect_filled(at(x, 266.0, 420.0, 229.0), 2, fills.card);
-        fill(x + 14.0, 280.0, 32.0, 32.0, p.container_high);
-        fill(x + 54.0, 284.0, 22.0, 11.0, p.on_surface);
-        fill(x + 54.0, 302.0, 200.0, 8.0, p.on_surface_variant);
-        fill(x + 392.0, 288.0, 4.0, 14.0, p.on_surface_variant);
+        painter.rect_filled(at(x, 294.0, 420.0, 229.0), 2, fills.card);
+        fill(x + 14.0, 308.0, 32.0, 32.0, p.container_high);
+        fill(x + 54.0, 312.0, 22.0, 11.0, p.on_surface);
+        fill(x + 54.0, 330.0, 200.0, 8.0, p.on_surface_variant);
+        fill(x + 392.0, 316.0, 4.0, 14.0, p.on_surface_variant);
 
-        let center = at(x + 88.0, 373.0, 0.0, 0.0).min;
+        let center = at(x + 88.0, 401.0, 0.0, 0.0).min;
         let width = 8.0 * SCALE;
         painter.add(arc(center, 44.0 * SCALE, width, 1.0, p.container_high));
         painter.add(arc(center, 44.0 * SCALE, width, used, color));
-        fill(x + 60.0, 365.0, 56.0, 12.0, p.on_surface);
-        fill(x + 48.0, 429.0, 80.0, 8.0, p.on_surface_variant);
+        fill(x + 60.0, 393.0, 56.0, 12.0, p.on_surface);
+        fill(x + 48.0, 457.0, 80.0, 8.0, p.on_surface_variant);
 
         for row in 0..5 {
-            let y = 329.0 + row as f32 * 32.0;
+            let y = 357.0 + row as f32 * 32.0;
             fill(x + 190.0, y, 74.0, 6.0, p.on_surface_variant);
             fill(x + 190.0, y + 13.0, 48.0, 8.0, p.on_surface);
             if row < 4 {
