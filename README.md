@@ -61,7 +61,7 @@ The screenshots use sample data.
 - Active connections, grouped by app.
 - Data used by each app, and in total since the PC or ByteLens started, or on this connection.
 - Network adapters and their totals.
-- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps. Today and the last 24 hours update about once a minute.
+- Data use for today, the last 24 hours, 7 days or 30 days, taken from the records Windows keeps, for all networks or a single one, such as your home Wi-Fi. Today and the last 24 hours update about once a minute.
 
 **Settings**
 

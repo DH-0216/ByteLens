@@ -19,11 +19,14 @@ pub const DAYS: usize = 30;
 /// 100-nanosecond ticks, the unit of a Windows file time.
 const DAY: u64 = 24 * 60 * 60 * 10_000_000;
 
+/// (received, sent) per app name.
+type Apps = HashMap<String, (u64, u64)>;
+
 pub struct Day {
     pub month: u16,
     pub day: u16,
-    /// (received, sent) per app name.
-    pub apps: HashMap<String, (u64, u64)>,
+    /// What each app used, per network name.
+    pub networks: HashMap<String, Apps>,
 }
 
 pub enum Part {
@@ -61,6 +64,15 @@ impl Day {
     pub fn is_today(&self) -> bool {
         let today = today();
         (self.month, self.day) == (today.wMonth, today.wDay)
+    }
+
+    /// (app, (received, sent)) on one network or on all. An app comes once for each network.
+    pub fn apps(&self, network: Option<&str>) -> impl Iterator<Item = (&str, (u64, u64))> {
+        self.networks
+            .iter()
+            .filter(move |(name, _)| network.is_none_or(|n| n == *name))
+            .flat_map(|(_, apps)| apps)
+            .map(|(app, &bytes)| (app.as_str(), bytes))
     }
 }
 
@@ -138,7 +150,7 @@ fn app_name(id: &str) -> &str {
     }
 }
 
-/// Hands the last [`DAYS`] days to `publish`, newest first, summed over every saved network.
+/// Hands the last [`DAYS`] days to `publish`, newest first, split by saved network.
 /// The time from power-on until `started`, when ByteLens began to count by itself, comes first
 /// and the last 24 hours follow today. Both need a query
 /// of their own: they can span several dates.
@@ -153,6 +165,13 @@ pub fn load(
 ) -> windows::core::Result<bool> {
     let profiles: Vec<_> = NetworkInformation::GetConnectionProfiles()?
         .into_iter()
+        .map(|profile| {
+            let mut name = profile.ProfileName().unwrap_or_default().to_string_lossy();
+            if name.is_empty() {
+                name = "Unnamed network".to_owned();
+            }
+            (name, profile)
+        })
         .collect();
     let states = NetworkUsageStates {
         Roaming: TriStates::DoNotCare,
@@ -185,13 +204,13 @@ pub fn load(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let mut apps: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut networks: HashMap<String, Apps> = HashMap::new();
         // Start every network's query before waiting: they take about 50 ms each.
         let queries: Vec<_> = profiles
             .iter()
-            .map(|p| p.GetAttributedNetworkUsageAsync(start, end, states))
+            .map(|(_, p)| p.GetAttributedNetworkUsageAsync(start, end, states))
             .collect();
-        for query in queries {
+        for ((network, _), query) in profiles.iter().zip(queries) {
             // One network that cannot be read must not hide the others.
             let usage = match query.and_then(|operation| operation.join()) {
                 Ok(usage) => usage,
@@ -201,6 +220,8 @@ pub fn load(
                 }
             };
             answered = true;
+            // Networks saved under the same name count as one.
+            let apps = networks.entry(network.clone()).or_default();
             for app in usage {
                 let id = app.AttributionId()?.to_string_lossy();
                 let name = app_name(&id);
@@ -221,7 +242,7 @@ pub fn load(
         publish(part(Day {
             month: date.wMonth,
             day: date.wDay,
-            apps,
+            networks,
         }));
     }
     Ok(failure.is_some())
@@ -283,14 +304,14 @@ mod tests {
         load(now(), true, &AtomicBool::new(false), &|part| match part {
             Part::Day(day) => days.borrow_mut().push(day),
             Part::BeforeStart(day) | Part::Last24Hours(day) => {
-                let bytes: u64 = day.apps.values().map(|a| a.0 + a.1).sum();
+                let bytes: u64 = day.apps(None).map(|(_, a)| a.0 + a.1).sum();
                 println!("since power-on, then last 24 hours: {bytes} bytes");
             }
         })
         .unwrap();
         let days = days.into_inner();
         let mut apps: HashMap<&str, u64> = HashMap::new();
-        for (name, (received, sent)) in days.iter().flat_map(|d| &d.apps) {
+        for (name, (received, sent)) in days.iter().flat_map(|d| d.apps(None)) {
             *apps.entry(name).or_default() += received + sent;
         }
         let mut apps: Vec<_> = apps.into_iter().collect();
@@ -305,7 +326,7 @@ mod tests {
             println!("{name}: {bytes}");
         }
         for d in &days {
-            let bytes: u64 = d.apps.values().map(|a| a.0 + a.1).sum();
+            let bytes: u64 = d.apps(None).map(|(_, a)| a.0 + a.1).sum();
             print!("{}/{}={} ", d.day, d.month, bytes / 1_000_000);
         }
         println!();

@@ -66,6 +66,8 @@ pub struct History {
     due: Option<Instant>,
     error: Option<String>,
     incomplete: bool,
+    /// The network shown; all of them when None.
+    network: Option<String>,
     /// The app the bars show; all of them when None.
     app: Option<String>,
 }
@@ -126,7 +128,7 @@ impl History {
                 }
                 Message::Part(Part::Day(day)) => self.days.push(day),
                 Message::Part(Part::BeforeStart(day)) => {
-                    self.before_start = Some(of_day(&day, None));
+                    self.before_start = Some(of_day(&day, None, None));
                 }
                 Message::Part(Part::Last24Hours(day)) => self.last_24_hours = Some(day),
                 Message::Done(result) => {
@@ -162,10 +164,21 @@ fn age(minutes: u64) -> String {
     }
 }
 
-/// (app, (received, sent)) over all days, the biggest user first.
-fn totals(days: &[Day]) -> Vec<(&str, (u64, u64))> {
+/// (network, bytes) over all days, the biggest first. Networks without any use are left out.
+fn network_totals(days: &[Day]) -> Vec<(&str, u64)> {
+    let mut networks: HashMap<&str, u64> = HashMap::new();
+    for (name, apps) in days.iter().flat_map(|d| &d.networks) {
+        *networks.entry(name).or_default() += apps.values().map(|a| a.0 + a.1).sum::<u64>();
+    }
+    let mut networks: Vec<_> = networks.into_iter().filter(|n| n.1 > 0).collect();
+    networks.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    networks
+}
+
+/// (app, (received, sent)) over all days on one network or on all, the biggest user first.
+fn totals<'a>(days: &'a [Day], network: Option<&str>) -> Vec<(&'a str, (u64, u64))> {
     let mut apps: HashMap<&str, (u64, u64)> = HashMap::new();
-    for (name, (received, sent)) in days.iter().flat_map(|d| &d.apps) {
+    for (name, (received, sent)) in days.iter().flat_map(|d| d.apps(network)) {
         let total = apps.entry(name).or_default();
         total.0 += received;
         total.1 += sent;
@@ -175,29 +188,66 @@ fn totals(days: &[Day]) -> Vec<(&str, (u64, u64))> {
     apps
 }
 
-/// One day's (received, sent), for one app or for all.
-fn of_day(day: &Day, app: Option<&str>) -> (u64, u64) {
-    match app {
-        Some(app) => day.apps.get(app).copied().unwrap_or_default(),
-        None => day
-            .apps
-            .values()
-            .fold((0, 0), |sum, a| (sum.0 + a.0, sum.1 + a.1)),
-    }
+/// One day's (received, sent), for one network and app or for all.
+fn of_day(day: &Day, network: Option<&str>, app: Option<&str>) -> (u64, u64) {
+    day.apps(network)
+        .filter(|(name, _)| app.is_none_or(|a| a == *name))
+        .fold((0, 0), |sum, (_, a)| (sum.0 + a.0, sum.1 + a.1))
+}
+
+/// A dropdown of one choice from `items`, or all of them, each with its data used.
+fn picker(
+    ui: &mut Ui,
+    label: &str,
+    all: &str,
+    width: f32,
+    choice: &mut Option<String>,
+    items: &[(&str, u64)],
+) {
+    let total = items.iter().map(|i| i.1).sum();
+    let everything = format!("{all} ({})", format_bytes(total));
+    let selected = choice.clone().unwrap_or_else(|| everything.clone());
+    // The space given is what a long name is cut to; `width` alone is only a minimum.
+    let combo = ui.allocate_ui(vec2(width, 32.0), |ui| {
+        ComboBox::from_id_salt(label)
+            .selected_text(selected)
+            .width(width)
+            .truncate()
+            .icon(icon::dropdown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(choice, None, everything);
+                for (name, bytes) in items {
+                    let label = format!("{name} ({})", format_bytes(*bytes));
+                    ui.selectable_value(choice, Some((*name).to_owned()), label);
+                }
+            })
+    });
+    let response = combo
+        .inner
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::ComboBox, true, label));
 }
 
 pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
     history.keep_fresh(ui.ctx());
     let range = history.range;
     let days = in_range(&history.days, &history.last_24_hours, range);
-    let apps = totals(days);
+    // A copy, so the choice can change while the totals are in use.
+    let network = history.network.clone();
+    let networks = network_totals(days);
+    let apps = totals(days, network.as_deref());
     let all: u64 = apps.iter().map(|a| a.1.0 + a.1.1).sum();
 
     let mut reload = false;
     // As tall as the controls from the start, or the title is centered on a shorter row.
     let row = vec2(ui.available_width(), 32.0);
     ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-        ui.label(RichText::new("Data usage").variation("wght", 600.0));
+        // Below this the title and the note beside Refresh leave their room to the dropdowns.
+        let narrow = row.x < 920.0;
+        if !narrow {
+            ui.label(RichText::new("Data usage").variation("wght", 600.0));
+        }
         let combo = ComboBox::from_id_salt("history-range")
             .selected_text(range.label())
             // Fits the longest choice, so the row holds still when it changes.
@@ -215,38 +265,49 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
             let label = format!("Period, {}", range.label());
             WidgetInfo::labeled(egui::Role::ComboBox, true, label)
         });
-        let everything = format!("All applications ({})", format_bytes(all));
-        let selected = history.app.clone().unwrap_or_else(|| everything.clone());
-        // The space given is what a long app name is cut to; `width` alone is only a minimum.
-        let combo = ui.allocate_ui(vec2(240.0, row.y), |ui| {
-            ComboBox::from_id_salt("history-app")
-                .selected_text(selected)
-                .width(240.0)
-                .truncate()
-                .icon(icon::dropdown)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut history.app, None, everything);
-                    for (name, (received, sent)) in &apps {
-                        let label = format!("{name} ({})", format_bytes(received + sent));
-                        ui.selectable_value(&mut history.app, Some((*name).to_owned()), label);
-                    }
-                })
-        });
-        let combo = combo.inner;
-        let response = combo
-            .response
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        response
-            .widget_info(|| WidgetInfo::labeled(egui::Role::ComboBox, true, "Application shown"));
+        // Half of what the other controls leave, so the row fits the smallest window.
+        let width = ((row.x - 250.0) / 2.0).min(240.0);
+        picker(
+            ui,
+            "Network shown",
+            "All networks",
+            width,
+            &mut history.network,
+            &networks,
+        );
+        let used: Vec<_> = apps.iter().map(|a| (a.0, a.1.0 + a.1.1)).collect();
+        picker(
+            ui,
+            "Application shown",
+            "All applications",
+            width,
+            &mut history.app,
+            &used,
+        );
+        if history.network != network {
+            // The app may not have used the other network.
+            history.app = None;
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if history.done {
-                reload = ui.button("Refresh").clicked();
+                let button = ui.button("Refresh");
+                reload = button.clicked();
                 if let Some(read_at) = history.read_at {
-                    ui.small(age(read_at.elapsed().as_secs() / 60));
+                    let note = age(read_at.elapsed().as_secs() / 60);
+                    if narrow {
+                        button.on_hover_text(note);
+                    } else {
+                        ui.small(note);
+                    }
                 }
             } else {
-                ui.small(format!("Read {} of {DAYS} days", history.days.len()));
-                ui.spinner();
+                let note = format!("Read {} of {DAYS} days", history.days.len());
+                if narrow {
+                    ui.spinner().on_hover_text(note);
+                } else {
+                    ui.small(note);
+                    ui.spinner();
+                }
             }
         });
     });
@@ -264,23 +325,27 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
         if range.len() == 1 {
             skeleton(ui, "Download 888.8 MB  Upload 888.8 MB");
         } else {
-            bars(days, range.len(), None, ui);
+            bars(days, range.len(), None, None, ui);
         }
         waiting_rows(&table_header(ui), ui);
     } else if days.len() == range.len() && all == 0 {
-        ui.label("Windows has no usage records for this period.");
+        ui.label(if network.is_some() {
+            "No data was used on this network in this period."
+        } else {
+            "Windows has no usage records for this period."
+        });
     } else {
         let app = history.app.as_deref();
         // One bar has nothing to compare with, so a single day shows its numbers instead.
         if range.len() == 1 {
             let p = theme::palette(ui.visuals().dark_mode);
-            let (received, sent) = of_day(&days[0], app);
+            let (received, sent) = of_day(&days[0], network.as_deref(), app);
             ui.horizontal(|ui| {
                 ui.colored_label(p.primary, format!("Download {}", format_bytes(received)));
                 ui.colored_label(p.secondary, format!("Upload {}", format_bytes(sent)));
             });
         } else {
-            bars(days, range.len(), app, ui);
+            bars(days, range.len(), network.as_deref(), app, ui);
         }
         table(&apps, needle, ui);
     }
@@ -291,9 +356,9 @@ pub fn page(history: &mut History, needle: &str, ui: &mut Ui) {
 }
 
 /// Oldest on the left, with room for `slots` days. Days not read yet are a stub.
-fn bars(days: &[Day], slots: usize, app: Option<&str>, ui: &mut Ui) {
+fn bars(days: &[Day], slots: usize, network: Option<&str>, app: Option<&str>, ui: &mut Ui) {
     let p = theme::palette(ui.visuals().dark_mode);
-    let values: Vec<_> = days.iter().map(|d| of_day(d, app)).collect();
+    let values: Vec<_> = days.iter().map(|d| of_day(d, network, app)).collect();
     let top = values.iter().map(|v| v.0 + v.1).max().unwrap_or(0).max(1);
     ui.horizontal(|ui| {
         if days.is_empty() {
@@ -393,7 +458,10 @@ mod tests {
         let day = |day, bytes| Day {
             month: 7,
             day,
-            apps: HashMap::from([("a.exe".to_owned(), (bytes, 0))]),
+            networks: HashMap::from([(
+                "Home".to_owned(),
+                HashMap::from([("a.exe".to_owned(), (bytes, 0))]),
+            )]),
         };
         let mut history = History {
             days: vec![day(2, 5), day(1, 9)],
@@ -411,7 +479,7 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(20));
                 history.poll();
             }
-            let used = history.days.iter().map(|d| of_day(d, None).0);
+            let used = history.days.iter().map(|d| of_day(d, None, None).0);
             (used.collect::<Vec<_>>(), history.error.is_some())
         };
         let done = || Message::Done(Ok(false));
@@ -432,16 +500,34 @@ mod tests {
     }
 
     #[test]
-    fn days_add_up_per_app_biggest_first() {
-        let day = |apps: &[(&str, (u64, u64))]| Day {
-            month: 1,
-            day: 1,
-            apps: apps.iter().map(|&(n, b)| (n.to_owned(), b)).collect(),
+    fn days_add_up_per_app_and_network_biggest_first() {
+        let day = |used: &[(&str, &str, (u64, u64))]| {
+            let mut networks: HashMap<String, HashMap<_, _>> = HashMap::new();
+            for &(network, app, bytes) in used {
+                let apps = networks.entry(network.to_owned()).or_default();
+                apps.insert(app.to_owned(), bytes);
+            }
+            Day {
+                month: 1,
+                day: 1,
+                networks,
+            }
         };
-        let days = [day(&[("a", (1, 1)), ("b", (5, 0))]), day(&[("a", (10, 2))])];
-        assert_eq!(totals(&days), [("a", (11, 3)), ("b", (5, 0))]);
-        assert_eq!(of_day(&days[0], None), (6, 1));
-        assert_eq!(of_day(&days[1], Some("b")), (0, 0));
+        let days = [
+            day(&[
+                ("Home", "a", (1, 1)),
+                ("Phone", "a", (2, 0)),
+                ("Phone", "b", (5, 0)),
+            ]),
+            day(&[("Home", "a", (10, 2)), ("Cafe", "a", (0, 0))]),
+        ];
+        assert_eq!(network_totals(&days), [("Home", 14), ("Phone", 7)]);
+        assert_eq!(totals(&days, None), [("a", (13, 3)), ("b", (5, 0))]);
+        assert_eq!(totals(&days, Some("Phone")), [("b", (5, 0)), ("a", (2, 0))]);
+        assert_eq!(of_day(&days[0], None, None), (8, 1));
+        assert_eq!(of_day(&days[0], None, Some("a")), (3, 1));
+        assert_eq!(of_day(&days[0], Some("Home"), Some("a")), (1, 1));
+        assert_eq!(of_day(&days[1], Some("Phone"), None), (0, 0));
     }
 
     #[test]
@@ -449,7 +535,7 @@ mod tests {
         let day = |day| Day {
             month: 1,
             day,
-            apps: HashMap::new(),
+            networks: HashMap::new(),
         };
         let dates = |read: u16, recent: &Option<Day>, range| -> Vec<u16> {
             let days: Vec<Day> = (0..read).map(|back| day(30 - back)).collect();
